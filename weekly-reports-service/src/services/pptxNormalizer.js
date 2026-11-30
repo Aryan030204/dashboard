@@ -1,4 +1,5 @@
 const fs = require("fs");
+const { pipeline } = require("stream/promises");
 const JSZip = require("jszip");
 const sharp = require("sharp");
 const { ensureLogger, stopwatch } = require("../logger");
@@ -61,6 +62,20 @@ async function cropPicture(buffer, region) {
 function relsNameFor(partName) {
   const [, dir, file] = PART.exec(partName);
   return `ppt/${dir}/_rels/${file}.rels`;
+}
+
+// Writes the zip to disk entry by entry, so memory holds one entry rather than the whole uncompressed deck (which can
+// be hundreds of MB). STORE: the pictures are already compressed, and this copy only lives for the conversion.
+// streamFiles stays false so no data descriptors are written. A failed write leaves nothing behind.
+async function writeZip(zip, destPath) {
+  const partial = `${destPath}.partial`;
+  try {
+    await pipeline(zip.generateNodeStream({ type: "nodebuffer", compression: "STORE", streamFiles: false }), fs.createWriteStream(partial));
+    fs.renameSync(partial, destPath);
+  } catch (err) {
+    fs.rmSync(partial, { force: true });
+    throw err;
+  }
 }
 
 // Writes a copy of the presentation with the extreme picture crops cut out of their pictures. Returns true when a
@@ -165,11 +180,9 @@ async function normalizePptx(sourcePath, destPath, { logger } = {}) {
     log.info("no extreme picture crops, the original file will be converted", { ms: elapsed() });
     return false;
   }
-  // STORE: the pictures are already compressed, and this copy only lives for the conversion.
-  const output = await zip.generateAsync({ type: "nodebuffer", compression: "STORE" });
-  fs.writeFileSync(destPath, output);
-  log.info("wrote the fixed copy of the presentation", { crops: made.size, bytes: output.length, ms: elapsed() });
+  await writeZip(zip, destPath);
+  log.info("wrote the fixed copy of the presentation", { crops: made.size, bytes: fs.statSync(destPath).size, ms: elapsed() });
   return true;
 }
 
-module.exports = { normalizePptx, visibleRegion };
+module.exports = { normalizePptx, visibleRegion, writeZip };

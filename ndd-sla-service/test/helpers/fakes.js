@@ -62,7 +62,13 @@ function fakeRepo({ now = () => Date.now() } = {}) {
       event(run.id, null, "SCHEDULED", "scheduler");
       return { created: true };
     },
-    async releaseStaleLocks(ms) {
+    async releaseRun(id, w) {
+      const r = owned(id, w);
+      Object.assign(r, { next_attempt_at: now(), locked_at: null, locked_by: null });
+      if (r.control === "CANCEL") Object.assign(r, { status: "CANCELLED", error_code: "CANCELLED", next_attempt_at: null, control: "NONE" });
+      event(id, r.status, r.status, w, { released: "shutdown" });
+    },
+    async releaseStaleLocks(ms, _pauseMaxMs = null, { maxAttempts = null } = {}) {
       let n = 0;
       for (const r of runs) {
         if (r.source_mode === "MANUAL" && r.locked_at !== null && r.locked_at < now() - ms && !["COMPLETED", "GOKWIK_TIMEOUT", "CANCELLED"].includes(r.status)) {
@@ -70,7 +76,11 @@ function fakeRepo({ now = () => Date.now() } = {}) {
           continue;
         }
         if (r.locked_at !== null && r.locked_at < now() - ms && !["COMPLETED", "GOKWIK_TIMEOUT", "CANCELLED"].includes(r.status)) {
+          r.attempts += 1;
           r.locked_at = null; r.locked_by = null; n += 1;
+          if (maxAttempts !== null && r.attempts >= maxAttempts) {
+            Object.assign(r, { status: ["EASYCOM_FETCHING", "EASYCOM_FAILED"].includes(r.status) ? "EASYCOM_FAILED" : "PROCESSING_FAILED", error_code: "WORKER_CRASH_LIMIT", next_attempt_at: null });
+          } else r.next_attempt_at = now();
         }
       }
       return n;
@@ -184,10 +194,10 @@ function fakeRepo({ now = () => Date.now() } = {}) {
       Object.assign(r, { control: "NONE", paused_at: null, status: "SCHEDULED", source_mode: "AUTO", attempts: 0, next_attempt_at: null, error_code: null, error_detail: null, gmail_message_id: null, gmail_attachment_id: null });
       return { requeued: true, id: r.id };
     },
-    async claimForUpload({ brandKey, reportDate, windows, lockedBy, uploadedBy }) {
+    async claimForUpload({ brandKey, reportDate, windows, lockedBy, uploadedBy, reserveAutomatic = false }) {
       const top = Math.max(0, ...runs.filter((r) => r.brand_key === brandKey && r.report_date === reportDate).map((r) => r.report_seq));
       const run = emptyRun(++seq, brandKey, reportDate, windows);
-      Object.assign(run, { report_seq: top + 1, source_mode: "MANUAL", uploaded_by: uploadedBy, locked_at: now(), locked_by: lockedBy,
+      Object.assign(run, { report_seq: Math.max(top + 1, reserveAutomatic ? 2 : 1), source_mode: "MANUAL", uploaded_by: uploadedBy, locked_at: now(), locked_by: lockedBy,
         status: "GOKWIK_RECEIVED", started_at: now() });
       runs.push(run);
       event(run.id, null, "GOKWIK_RECEIVED", lockedBy, { manualUpload: true, reportSeq: run.report_seq });
@@ -207,7 +217,7 @@ function fakeRepo({ now = () => Date.now() } = {}) {
       return r ? { ...r } : null;
     },
     async lastOrderDate(id, generation) {
-      return orders.filter((o) => o.run_id === id && o.generation === generation).map((o) => o.order_date).sort().pop() || null;
+      return summary.filter((s) => s.run_id === id && s.generation === generation).map((s) => s.order_date).sort().pop() || null;
     },
     async listMarketplaces(id, generation, { window, day } = {}) {
       const totals = new Map();

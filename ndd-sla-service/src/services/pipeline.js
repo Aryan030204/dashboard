@@ -65,9 +65,17 @@ async function* shipmentPagesFromCsv(rows, columns) {
 const realSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const PAUSE_POLL_MS = 2000;
 
-function buildPipeline({ config, repo, gmail, easycom, logger, now = () => Date.now(), workerId = "worker", sleep = realSleep }) {
+// `shutdown` (worker only): { requested(), signal } from workerLoop.createShutdown.
+function buildPipeline({ config, repo, gmail, easycom, logger, now = () => Date.now(), workerId = "worker", sleep = realSleep, shutdown = null }) {
   const log = ensureLogger(logger, "pipeline");
   const tz = config.timezone;
+  const pageHeartbeatMs = config.worker.pageHeartbeatMs ?? 2000;
+  let current = null; // the run this process holds right now: { id, wid }
+
+  const stopping = () => new PipelineError("SHUTDOWN", "The worker is stopping.", { retryable: true });
+  const checkShutdown = () => {
+    if (shutdown?.signal.aborted) throw stopping();
+  };
 
   // Ensures a run row exists for every report date whose windows have closed (today and `lookbackDays` earlier).
   async function scheduleRuns() {
@@ -103,12 +111,16 @@ function buildPipeline({ config, repo, gmail, easycom, logger, now = () => Date.
   // Heartbeat + obey the user: CANCEL stops the run, PAUSE holds it here (the lock stays fresh) until resumed or
   // config.worker.pauseMaxMs passes. `beat` runs at every stage change and every few thousand rows / pages / batches.
   function makeControl(run, wid, state) {
+    let lastBeat = null;
     const beat = async () => {
+      checkShutdown();
+      lastBeat = now();
       let control = await repo.heartbeat(run.id, wid);
       if (control === "PAUSE") {
         const since = now();
         while (control === "PAUSE") {
           if (now() - since >= config.worker.pauseMaxMs) throw new PipelineError("PAUSE_TIMEOUT", "The report stayed paused too long and was cancelled.");
+          if (shutdown?.requested()) throw stopping(); // a held run is not worth waiting for
           await sleep(PAUSE_POLL_MS);
           control = await repo.heartbeat(run.id, wid);
         }
@@ -121,7 +133,13 @@ function buildPipeline({ config, repo, gmail, easycom, logger, now = () => Date.
       await repo.transition(run.id, wid, next, fields || {}, metadata);
       state.status = next;
     };
-    return { beat, moveTo };
+    // For tight page loops: still a checkpoint every time, but the database is asked at most every pageHeartbeatMs.
+    // The lock goes stale only after minutes, and every write stays fenced.
+    const beatIfDue = async () => {
+      checkShutdown();
+      if (lastBeat === null || now() - lastBeat >= pageHeartbeatMs) await beat();
+    };
+    return { beat, beatIfDue, moveTo };
   }
 
   // The shared core. `acquire` produces the GoKwik file path (or ends the attempt early); `shipmentPages` yields the
@@ -131,7 +149,8 @@ function buildPipeline({ config, repo, gmail, easycom, logger, now = () => Date.
     const wid = run.locked_by || workerId;
     const windows = windowsOf(run);
     const state = { stage: manual ? "csv" : "gmail", generation: null, status: run.status };
-    const { beat, moveTo } = makeControl(run, wid, state);
+    const { beat, beatIfDue, moveTo } = makeControl(run, wid, state);
+    current = { id: run.id, wid };
     const tmpFile = path.join(config.tmpDir, `ndd-sla-${run.id}-${process.pid}-${started}.csv`);
 
     try {
@@ -168,7 +187,7 @@ function buildPipeline({ config, repo, gmail, easycom, logger, now = () => Date.
           pages += 1;
           fetched += page.rawCount;
           for (const item of page.items) index.offer(item.reference, item.pickedAtRaw);
-          await beat();
+          await beatIfDue();
         }
       }
       const easycomMs = now() - ecStart;
@@ -209,6 +228,7 @@ function buildPipeline({ config, repo, gmail, easycom, logger, now = () => Date.
     } catch (err) {
       return handleFailure(run, wid, err, state.stage, state.generation, manual);
     } finally {
+      current = null;
       fs.promises.unlink(tmpFile).catch(() => {});
     }
   }
@@ -335,6 +355,19 @@ function buildPipeline({ config, repo, gmail, easycom, logger, now = () => Date.
       log.warn("lost the run lock; another worker owns it now, stopping without writing", { run: run.id });
       return { outcome: "lock_lost", runId: run.id };
     }
+    // Stopping is not a failure: whatever the interruption looked like, hand the run back untouched.
+    // A cancel the user asked for still counts as a cancel.
+    const userStopped = err?.code === "CANCELLED" || err?.code === "PAUSE_TIMEOUT";
+    if (!manual && shutdown && !userStopped && (err?.code === "SHUTDOWN" || shutdown.signal.aborted)) {
+      if (generation !== null) await repo.discardGeneration(run.id, generation).catch((e) => log.error("discarding the partial generation failed", { run: run.id, error: e }));
+      try {
+        await repo.releaseRun(run.id, wid);
+      } catch (writeErr) {
+        if (!(writeErr && writeErr.code === "LOCK_LOST")) log.error("could not release the run", { run: run.id, error: writeErr });
+      }
+      log.warn("run released because the worker is stopping; it will be picked up again", { run: run.id, stage });
+      return { outcome: "released", runId: run.id, stage };
+    }
     const cancelled = err && (err.code === "CANCELLED" || err.code === "PAUSE_TIMEOUT");
     if (generation !== null) await repo.discardGeneration(run.id, generation).catch((e) => log.error("discarding the partial generation failed", { run: run.id, error: e }));
 
@@ -370,14 +403,20 @@ function buildPipeline({ config, repo, gmail, easycom, logger, now = () => Date.
 
   // One unit of worker work: free dead locks, make sure due runs exist, process at most one run.
   async function tick() {
-    await repo.releaseStaleLocks(config.worker.lockStaleMs, config.worker.pauseMaxMs);
+    await repo.releaseStaleLocks(config.worker.lockStaleMs, config.worker.pauseMaxMs, { maxAttempts: config.worker.maxAttempts });
     await scheduleRuns();
+    if (shutdown?.requested()) return { outcome: "idle" };
     const run = await repo.claimNext(config.brandKey, workerId);
     if (!run) return { outcome: "idle" };
     return processRun(run);
   }
 
-  return { tick, scheduleRuns, processRun, processUpload };
+  // Used when the process must exit before the run reached a checkpoint.
+  async function releaseCurrent() {
+    if (current) await repo.releaseRun(current.id, current.wid);
+  }
+
+  return { tick, scheduleRuns, processRun, processUpload, releaseCurrent };
 }
 
 module.exports = { buildPipeline, windowsOf };

@@ -1,6 +1,8 @@
 require("dotenv").config();
 
+const fs = require("fs");
 const os = require("os");
+const path = require("path");
 const { getConfig } = require("./config");
 const { createPool } = require("./db/pool");
 const { buildReportsRepo } = require("./services/reportsRepo");
@@ -9,6 +11,8 @@ const { buildAudit } = require("./services/audit");
 const { buildProcessor } = require("./services/processor");
 const { buildPurger } = require("./services/purger");
 const { run } = require("./services/converter");
+const { createHealth, healthFilePath } = require("./services/health");
+const { removeStaleWorkDirs } = require("./services/workDirs");
 const { createLogger } = require("./logger");
 
 const log = createLogger("worker");
@@ -21,6 +25,7 @@ async function logToolchain(config) {
     ["pdftoppm", process.env.PDFTOPPM_BIN || "pdftoppm", ["-v"]],
     ["pdfinfo", process.env.PDFINFO_BIN || "pdfinfo", ["-v"]],
   ];
+  let toolsOk = true;
   for (const [name, cmd, args] of probes) {
     try {
       const out = await run(cmd, args, { timeoutMs: 60000, env: { HOME: config.uploadTmpDir } });
@@ -28,6 +33,7 @@ async function logToolchain(config) {
       if (out.code === 0 || text) log.info(`${name} available`, { version: text, exit: out.code });
       else log.warn(`${name} did not answer`, { exit: out.code });
     } catch (err) {
+      toolsOk = false;
       log.error(`${name} is NOT available: conversions will fail`, { cmd, error: err });
     }
   }
@@ -46,6 +52,7 @@ async function logToolchain(config) {
   } catch (err) {
     log.warn("could not list installed fonts (fc-list)", { error: err });
   }
+  return toolsOk;
 }
 
 // Separate process from the API so a hung LibreOffice can never block requests.
@@ -71,7 +78,9 @@ async function main() {
   const repo = buildReportsRepo(pool, { logger: log.child("repo") });
   const storage = buildStorage(config, { logger: log.child("storage") });
   const audit = buildAudit(pool, log.child("audit"));
-  const processor = buildProcessor({ config, repo, storage, audit, logger: log.child("process") });
+  fs.mkdirSync(config.uploadTmpDir, { recursive: true });
+  const health = createHealth(healthFilePath(config.uploadTmpDir));
+  const processor = buildProcessor({ config, repo, storage, audit, logger: log.child("process"), onAlive: () => health.beat() });
   const purger = buildPurger({ repo, storage, logger: log.child("purger") });
   const workerId = `${os.hostname()}:${process.pid}`;
 
@@ -89,7 +98,8 @@ async function main() {
   });
 
   await repo.checkSchema();
-  await logToolchain(config);
+  health.tools(await logToolchain(config));
+  await removeStaleWorkDirs(config.uploadTmpDir, 15 * 60 * 1000, { log });
   log.info(`started as ${workerId}`, { workerId });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // A job locked longer than the conversion timeout (plus grace) belongs to a dead worker or a
@@ -101,7 +111,7 @@ async function main() {
 
   while (!stopping) {
     try {
-      const failed = await repo.failStale(staleAfterMs);
+      const failed = await repo.failStale(staleAfterMs, config.maxAttempts);
       if (failed) log.warn("marked stuck report(s) FAILED", { count: failed, staleAfterMs });
 
       // Remove the S3 files of deleted/cancelled reports (retries anything the API could not finish).
@@ -109,12 +119,19 @@ async function main() {
       if (swept.purged) log.info("removed the files of deleted report(s)", swept);
 
       const job = await repo.claimNext(workerId);
+      health.beat();
       if (job) {
         log.info("claimed a report", { report: job.id, brand: job.brandKey, sourceType: job.sourceType, workerId });
-        const result = await processor.process(job);
+        health.jobStarted();
+        let result;
+        try {
+          result = await processor.process(job);
+        } finally {
+          health.jobEnded();
+        }
         jobsDone += 1;
         log.info("report processed", { report: job.id, brand: job.brandKey, result, jobsDone });
-        continue; // look for the next job immediately
+        if (!result.retry) continue; // look for the next job immediately; a retry waits one poll first
       }
       if (Date.now() - lastIdleLog >= IDLE_LOG_EVERY_MS) {
         log.info("idle, no reports waiting", { jobsDone, uptimeMin: Math.round(process.uptime() / 60) });

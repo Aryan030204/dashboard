@@ -10,7 +10,7 @@
 //   pagination: { mode: "page" | "offset" | "cursor", pageSize, pageSizeParam, pageParam, startPage, offsetParam, cursorParam },
 //   response: { itemsPath, nextCursorPath, hasMorePath },    // dot paths into the JSON body
 //   fields: { reference, pickedAt },                         // dot paths into each item
-//   maxPages, timeoutMs, retries, retryBaseMs,
+//   maxPages, timeoutMs, retries, retryBaseMs, retryAfterMaxMs,
 // }
 const { PipelineError } = require("../errors");
 const { ensureLogger } = require("../logger");
@@ -50,9 +50,20 @@ function missingEasycomConfig(cfg) {
   return missing;
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A wait that ends early when the signal fires (the worker is stopping).
+const sleep = (ms, signal) => new Promise((resolve) => {
+  if (signal?.aborted) return resolve();
+  const done = () => {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", done);
+    resolve();
+  };
+  const timer = setTimeout(done, ms);
+  signal?.addEventListener("abort", done, { once: true });
+  return undefined;
+});
 
-function buildEasycomClient({ config, getToken, fetchImpl = globalThis.fetch, logger, sleepImpl = sleep }) {
+function buildEasycomClient({ config, getToken, fetchImpl = globalThis.fetch, logger, sleepImpl = sleep, signal = null }) {
   const log = ensureLogger(logger, "easycom");
   const missing = missingEasycomConfig(config);
   if (missing.length) throw new PipelineError("EASYCOM_CONFIG_MISSING", `Missing EasyCom config: ${missing.join(", ")}`);
@@ -63,8 +74,29 @@ function buildEasycomClient({ config, getToken, fetchImpl = globalThis.fetch, lo
   const retries = config.retries ?? 3;
   const retryBaseMs = config.retryBaseMs ?? 500;
   const timeoutMs = config.timeoutMs ?? 30000;
+  const retryAfterMaxMs = config.retryAfterMaxMs ?? 60000;
 
-  async function requestOnce(params) {
+  const stopped = () => new PipelineError("SHUTDOWN", "The worker is stopping.", { retryable: true });
+
+  // The credential is read once per fetch, not once per page. After a rejection it is read again, so a token rotated
+  // during a long fetch is still picked up.
+  function tokenSource() {
+    let cached;
+    return {
+      async get() {
+        if (cached === undefined) cached = await getToken();
+        return cached;
+      },
+      async changed() {
+        const fresh = await getToken();
+        const differs = fresh !== cached;
+        cached = fresh;
+        return differs;
+      },
+    };
+  }
+
+  async function requestOnce(params, tokens) {
     const url = new URL(config.endpoint, config.baseUrl.endsWith("/") ? config.baseUrl : `${config.baseUrl}/`);
     for (const [k, v] of Object.entries({ ...(config.query || {}), ...params })) {
       if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
@@ -72,22 +104,25 @@ function buildEasycomClient({ config, getToken, fetchImpl = globalThis.fetch, lo
     const headers = { Accept: "application/json" };
     const auth = config.auth || { mode: "none" };
     if (auth.mode !== "none") {
-      const token = await getToken();
+      const token = await tokens.get();
       if (auth.mode === "bearer") headers.Authorization = `Bearer ${token}`;
       else if (auth.mode === "header") headers[auth.headerName] = token;
       else if (auth.mode === "query") url.searchParams.set(auth.queryParam, token);
     }
-    return fetchImpl(url, { method: "GET", headers, signal: AbortSignal.timeout(timeoutMs) });
+    const timeout = AbortSignal.timeout(timeoutMs);
+    return fetchImpl(url, { method: "GET", headers, signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
   }
 
   // Transient failures (network, timeout, 429, 5xx) are retried here with exponential backoff; 401/403 and other 4xx
   // are not, because repeating them cannot help.
-  async function request(params) {
+  async function request(params, tokens) {
     let lastError;
+    let tokenReread = false;
     for (let attempt = 0; attempt <= retries; attempt += 1) {
+      if (signal?.aborted) throw stopped();
       let res;
       try {
-        res = await requestOnce(params);
+        res = await requestOnce(params, tokens);
       } catch (err) {
         if (err instanceof PipelineError) throw err;
         lastError = new PipelineError("EASYCOM_NETWORK", `EasyCom request failed: ${err.message}`, { retryable: true, cause: err });
@@ -101,6 +136,11 @@ function buildEasycomClient({ config, getToken, fetchImpl = globalThis.fetch, lo
           }
         }
         if (res.status === 401 || res.status === 403) {
+          if (!tokenReread && (config.auth?.mode || "none") !== "none" && (await tokens.changed())) {
+            tokenReread = true;
+            attempt -= 1; // the rejected request used a stale token: not one of the retries
+            continue;
+          }
           throw new PipelineError("EASYCOM_AUTH", `EasyCom rejected the credentials (HTTP ${res.status})`);
         }
         if (res.status !== 429 && res.status < 500) {
@@ -109,11 +149,16 @@ function buildEasycomClient({ config, getToken, fetchImpl = globalThis.fetch, lo
         lastError = new PipelineError("EASYCOM_UNAVAILABLE", `EasyCom returned HTTP ${res.status}`, { retryable: true });
         const retryAfter = Number(res.headers && res.headers.get && res.headers.get("retry-after"));
         if (attempt < retries) {
-          await sleepImpl(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : retryBaseMs * 2 ** attempt);
+          let delayMs = retryBaseMs * 2 ** attempt;
+          if (Number.isFinite(retryAfter) && retryAfter > 0) {
+            delayMs = Math.min(retryAfter * 1000, retryAfterMaxMs);
+            if (delayMs < retryAfter * 1000) log.warn("Retry-After is longer than allowed, waiting less", { askedMs: retryAfter * 1000, delayMs });
+          }
+          await sleepImpl(delayMs, signal);
           continue;
         }
       }
-      if (attempt < retries) await sleepImpl(retryBaseMs * 2 ** attempt);
+      if (attempt < retries) await sleepImpl(retryBaseMs * 2 ** attempt, signal);
     }
     throw lastError;
   }
@@ -130,6 +175,7 @@ function buildEasycomClient({ config, getToken, fetchImpl = globalThis.fetch, lo
     let cursor = null;
     let pageNo = Number(pagination.startPage ?? 1);
     let offset = 0;
+    const tokens = tokenSource();
 
     for (let fetched = 0; fetched < maxPages; fetched += 1) {
       const params = { ...base };
@@ -138,7 +184,7 @@ function buildEasycomClient({ config, getToken, fetchImpl = globalThis.fetch, lo
       else if (cursor) params[pagination.cursorParam] = cursor;
       if (pagination.mode === "cursor" && pagination.pageSizeParam) params[pagination.pageSizeParam] = pageSize;
 
-      const body = await request(params);
+      const body = await request(params, tokens);
       const raw = getPath(body, config.response.itemsPath);
       if (!Array.isArray(raw)) {
         throw new PipelineError("EASYCOM_BAD_RESPONSE", `EasyCom response has no array at "${config.response.itemsPath}"`);

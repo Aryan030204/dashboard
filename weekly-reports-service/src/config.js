@@ -59,6 +59,18 @@ function getConfig(env = process.env) {
 
     // Slide serving.
     slideCacheMax: toInt(env.SLIDE_CACHE_MAX, 80),
+    slideCacheMaxBytes: toInt(env.SLIDE_CACHE_MAX_BYTES, 96 * 1024 * 1024), // the API container has 512 MB
+
+    // No storage or image call may hang for ever. Generous for a 50 MB source; the API's source upload stays under the
+    // gateway's 120 s.
+    timeouts: {
+      downloadMs: toInt(env.S3_DOWNLOAD_TIMEOUT_MS, 5 * 60 * 1000), // worker: the source file
+      uploadMs: toInt(env.S3_UPLOAD_TIMEOUT_MS, 90 * 1000), // API: the source file
+      objectMs: toInt(env.S3_OBJECT_TIMEOUT_MS, 60 * 1000), // one slide put, one delete or list page
+      readMs: toInt(env.S3_READ_TIMEOUT_MS, 30 * 1000), // API: serving one slide
+    },
+    sharpTimeoutSeconds: toInt(env.SHARP_TIMEOUT_SECONDS, 60),
+    maxAttempts: toInt(env.MAX_PROCESSING_ATTEMPTS, 3), // for transient failures and interrupted jobs only
     // Status returned when a user asks for another brand's report: 403 (as specified) or 404
     // (does not reveal that the report exists). Open question Q3 in the PRD.
     crossBrandStatus: String(env.CROSS_BRAND_STATUS || "403") === "404" ? 404 : 403,

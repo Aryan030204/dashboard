@@ -4,6 +4,7 @@ const path = require("path");
 const sharp = require("sharp");
 const { convertToPageImages } = require("./converter");
 const { ensureLogger, stopwatch } = require("../logger");
+const { isTransient } = require("./transient");
 
 // Turns one claimed report into slide images in the private bucket and flips it to READY.
 // Everything that can fail ends in FAILED with a short, user-safe reason. Raw converter output
@@ -13,18 +14,20 @@ const { ensureLogger, stopwatch } = require("../logger");
 // deleted the report. If so, the running conversion is killed, no more files are written, the
 // worker lets go of the report (so its files can be purged) and the job ends as "cancelled", never
 // as FAILED. The cleanup sweep then removes whatever reached S3.
-function buildProcessor({ config, repo, storage, audit, convert = convertToPageImages, logger }) {
+function buildProcessor({ config, repo, storage, audit, convert = convertToPageImages, logger, onAlive = () => {} }) {
   const log = ensureLogger(logger, "worker.process");
+  const maxAttempts = config.maxAttempts || 3;
+  const sharpLimit = { seconds: config.sharpTimeoutSeconds || 60 };
 
   async function toWebp(pngPath) {
-    const full = await sharp(pngPath).resize({ width: config.slideWidth, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer({ resolveWithObject: true });
-    const thumb = await sharp(pngPath).resize({ width: config.thumbWidth, withoutEnlargement: true }).webp({ quality: 70 }).toBuffer();
+    const full = await sharp(pngPath).resize({ width: config.slideWidth, withoutEnlargement: true }).webp({ quality: 80 }).timeout(sharpLimit).toBuffer({ resolveWithObject: true });
+    const thumb = await sharp(pngPath).resize({ width: config.thumbWidth, withoutEnlargement: true }).webp({ quality: 70 }).timeout(sharpLimit).toBuffer();
     return { full: full.data, width: full.info.width, height: full.info.height, thumb };
   }
 
   function classify(err) {
     const code = err && err.code && typeof err.code === "string" && err.status ? err.code : "PROCESSING_ERROR";
-    const known = ["CONVERSION_FAILED", "PROCESSING_TIMEOUT", "TOO_MANY_SLIDES", "CONVERTER_MISSING"];
+    const known = ["CONVERSION_FAILED", "PROCESSING_TIMEOUT", "TOO_MANY_SLIDES", "CONVERTER_MISSING", "CONVERTER_KILLED"];
     if (known.includes(code)) return { code, detail: err.message };
     return { code: "PROCESSING_ERROR", detail: "Something went wrong while processing this file." };
   }
@@ -39,7 +42,9 @@ function buildProcessor({ config, repo, storage, audit, convert = convertToPageI
 
     const watcher = setInterval(async () => {
       try {
-        if (await repo.isDeleted(job.id)) {
+        const deleted = await repo.isDeleted(job.id);
+        onAlive(); // the database answered while a job is running
+        if (deleted) {
           log.warn("the report was cancelled or deleted while processing, stopping the conversion", ctx);
           controller.abort();
         }
@@ -58,7 +63,7 @@ function buildProcessor({ config, repo, storage, audit, convert = convertToPageI
       const sourcePath = path.join(workDir, `source.${job.sourceType}`);
       let elapsed = stopwatch();
       log.info("step 1/4: downloading the source file from storage", { ...ctx, key: job.sourceKey });
-      await storage.downloadToFile(job.sourceKey, sourcePath);
+      await storage.downloadToFile(job.sourceKey, sourcePath, { signal });
       log.info("source file downloaded", { ...ctx, bytes: fs.statSync(sourcePath).size, ms: elapsed() });
       checkCancelled();
 
@@ -83,8 +88,8 @@ function buildProcessor({ config, repo, storage, audit, convert = convertToPageI
         const img = await toWebp(pages[i]);
         const imageKey = storage.slideKey(job.brandKey, job.id, n);
         const thumbKey = storage.thumbKey(job.brandKey, job.id, n);
-        await storage.putBuffer(imageKey, img.full, "image/webp");
-        await storage.putBuffer(thumbKey, img.thumb, "image/webp");
+        await storage.putBuffer(imageKey, img.full, "image/webp", { signal });
+        await storage.putBuffer(thumbKey, img.thumb, "image/webp", { signal });
         slides.push({ number: n, imageKey, thumbKey, width: img.width, height: img.height });
         fullBytes += img.full.length;
         await repo.setProgress(job.id, { stage: "SAVING_SLIDES", slidesTotal: pages.length, slidesDone: n });
@@ -111,6 +116,12 @@ function buildProcessor({ config, repo, storage, audit, convert = convertToPageI
         return { cancelled: true };
       }
       const { code, detail } = classify(err);
+      // `attempts` counts claims, so the job that is failing now is already included.
+      if (isTransient(err) && job.attempts && job.attempts < maxAttempts && repo.requeue) {
+        log.warn("job hit a temporary problem, it will be tried again", { ...ctx, atStep: step, attempt: job.attempts, maxAttempts, error: err });
+        if (!(await repo.requeue(job.id))) await repo.releaseLock(job.id); // cancelled meanwhile
+        return { retry: true, attempt: job.attempts };
+      }
       log.error("job failed", { ...ctx, atStep: step, code, userMessage: detail, ms: total(), error: err });
       await repo.markFailed(job.id, code, detail);
       await audit.record({ brandKey: job.brandKey, reportId: job.id, action: audit.ACTIONS.PROCESSING_FAILED, metadata: { code } });

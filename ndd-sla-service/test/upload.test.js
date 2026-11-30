@@ -179,7 +179,8 @@ test("a second upload while one is processing is refused (429); a busy date does
 
   repo._runs[0].locked_at = NOW; // something else holds the date's first report
   await upload(app, files).expect(202);
-  assert.deepEqual(repo._runs.map((r) => r.report_seq).sort(), [1, 2], "the upload is its own report");
+  // automatic mode is on (the default), so #1 stays free for the automated report of the date
+  assert.deepEqual(repo._runs.map((r) => r.report_seq).sort(), [2, 3], "the upload is its own report");
   await waitFor(() => leftovers().length === 0);
 });
 

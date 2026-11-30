@@ -1,4 +1,5 @@
 const fs = require("fs");
+const { pipeline } = require("stream/promises");
 const { S3Client, GetObjectCommand, DeleteObjectCommand, ListObjectsV2Command, DeleteObjectsCommand } = require("@aws-sdk/client-s3");
 const { Upload } = require("@aws-sdk/lib-storage");
 const { ensureLogger, stopwatch } = require("../logger");
@@ -18,10 +19,50 @@ function buildStorage(config, { logger } = {}) {
   const Bucket = config.bucket;
   log.info("storage ready", { bucket: Bucket, region: config.region, endpoint: config.s3Endpoint || "aws" });
 
-  async function streamToBuffer(body) {
-    const chunks = [];
-    for await (const chunk of body) chunks.push(Buffer.from(chunk));
-    return Buffer.concat(chunks);
+  const limits = { downloadMs: 300000, uploadMs: 90000, objectMs: 60000, readMs: 30000, ...(config.timeouts || {}) };
+
+  // Runs one storage operation under a deadline (and an optional cancel signal). The signal is handed to the SDK, and
+  // the race makes sure the caller is released even if something below ignores it.
+  async function bounded(ms, cancel, fn) {
+    const timeout = AbortSignal.timeout(ms);
+    const signal = cancel ? AbortSignal.any([timeout, cancel]) : timeout;
+    let onAbort;
+    const aborted = new Promise((_, reject) => {
+      onAbort = () => reject(
+        cancel && cancel.aborted
+          ? Object.assign(new Error("aborted"), { code: "ABORTED" })
+          : Object.assign(new Error(`storage did not answer within ${ms} ms`), { code: "STORAGE_TIMEOUT" }),
+      );
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      return await Promise.race([aborted, fn(signal)]);
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+
+  const send = (command, signal) => client.send(command, { abortSignal: signal });
+
+  async function streamToBuffer(body, signal) {
+    const stop = () => body.destroy && body.destroy();
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      const chunks = [];
+      for await (const chunk of body) chunks.push(Buffer.from(chunk));
+      return Buffer.concat(chunks);
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
+  }
+
+  async function upload(params, ms, cancel) {
+    await bounded(ms, cancel, async (signal) => {
+      const abortController = new AbortController();
+      signal.addEventListener("abort", () => abortController.abort(), { once: true });
+      await new Upload({ client, params, abortController }).done();
+    });
   }
 
   // Runs one storage call, logging how it went. `level` is where a success is written; a failure is always an error.
@@ -57,47 +98,39 @@ function buildStorage(config, { logger } = {}) {
         /* the upload below reports the problem */
       }
       return traced("upload source to storage", { key, bytes, contentType }, "info", async () => {
-        const upload = new Upload({
-          client,
-          params: { Bucket, Key: key, Body: fs.createReadStream(filePath), ContentType: contentType, ServerSideEncryption: "AES256" },
-        });
-        await upload.done();
+        const body = fs.createReadStream(filePath);
+        try {
+          await upload({ Bucket, Key: key, Body: body, ContentType: contentType, ServerSideEncryption: "AES256" }, limits.uploadMs);
+        } finally {
+          body.destroy();
+        }
       });
     },
 
-    async putBuffer(key, buffer, contentType) {
-      return traced("put object", { key, bytes: buffer.length }, "debug", async () => {
-        const upload = new Upload({
-          client,
-          params: { Bucket, Key: key, Body: buffer, ContentType: contentType, ServerSideEncryption: "AES256" },
-        });
-        await upload.done();
-      });
+    async putBuffer(key, buffer, contentType, { signal } = {}) {
+      return traced("put object", { key, bytes: buffer.length }, "debug", () =>
+        upload({ Bucket, Key: key, Body: buffer, ContentType: contentType, ServerSideEncryption: "AES256" }, limits.objectMs, signal));
     },
 
     async getBuffer(key) {
-      return traced("get object", { key }, "debug", async () => {
-        const out = await client.send(new GetObjectCommand({ Bucket, Key: key }));
-        return streamToBuffer(out.Body);
-      });
+      return traced("get object", { key }, "debug", () =>
+        bounded(limits.readMs, null, async (signal) => {
+          const out = await send(new GetObjectCommand({ Bucket, Key: key }), signal);
+          return streamToBuffer(out.Body, signal);
+        }));
     },
 
-    async downloadToFile(key, destPath) {
-      return traced("download source from storage", { key }, "info", async () => {
-        const out = await client.send(new GetObjectCommand({ Bucket, Key: key }));
-        await new Promise((resolve, reject) => {
-          const ws = fs.createWriteStream(destPath);
-          out.Body.pipe(ws);
-          out.Body.on("error", reject);
-          ws.on("finish", resolve);
-          ws.on("error", reject);
-        });
-      });
+    async downloadToFile(key, destPath, { signal: cancel } = {}) {
+      return traced("download source from storage", { key }, "info", () =>
+        bounded(limits.downloadMs, cancel, async (signal) => {
+          const out = await send(new GetObjectCommand({ Bucket, Key: key }), signal);
+          await pipeline(out.Body, fs.createWriteStream(destPath), { signal }); // destroys both ends on abort or error
+        }));
     },
 
     async remove(key) {
       return traced("delete object", { key }, "info", async () => {
-        await client.send(new DeleteObjectCommand({ Bucket, Key: key }));
+        await bounded(limits.objectMs, null, (signal) => send(new DeleteObjectCommand({ Bucket, Key: key }), signal));
       });
     },
 
@@ -124,10 +157,10 @@ function buildStorage(config, { logger } = {}) {
         let token;
         let removed = 0;
         do {
-          const page = await client.send(new ListObjectsV2Command({ Bucket, Prefix: prefix, ContinuationToken: token }));
+          const page = await bounded(limits.objectMs, null, (signal) => send(new ListObjectsV2Command({ Bucket, Prefix: prefix, ContinuationToken: token }), signal));
           const keys = (page.Contents || []).map((o) => ({ Key: o.Key }));
           if (keys.length) {
-            const out = await client.send(new DeleteObjectsCommand({ Bucket, Delete: { Objects: keys, Quiet: true } }));
+            const out = await bounded(limits.objectMs, null, (signal) => send(new DeleteObjectsCommand({ Bucket, Delete: { Objects: keys, Quiet: true } }), signal));
             if (out.Errors && out.Errors.length) {
               log.error("storage refused to delete some objects", { prefix, failed: out.Errors.length, first: out.Errors[0] });
               throw new Error(`could not delete ${out.Errors.length} object(s): ${out.Errors[0].Code}`);
