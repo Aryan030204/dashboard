@@ -733,6 +733,19 @@ export async function getInventorySnapshot(args, options = {}) {
   };
 }
 
+// Orders, sessions and ATC sessions per state and city for the Tier-Wise Data panel.
+// Returns { stateAvailable, states, rows } or { error } / { aborted }.
+export async function getGeoSummary(args, options = {}) {
+  const params = appendBrandKey({ start: args.start, end: args.end }, args);
+  const res = await doGet("/metrics/geo-summary", params, { signal: options.signal });
+  if (res.aborted) return { error: true, aborted: true };
+  if (res.error) return { error: true };
+  const json = res.data || {};
+  if (json.stateAvailable === false) return { stateAvailable: false, states: [], rows: [] };
+  if (!Array.isArray(json.rows) || !Array.isArray(json.states)) return { error: true };
+  return { stateAvailable: true, states: json.states, rows: json.rows };
+}
+
 export async function getProductConversion(args, options = {}) {
   const params = appendBrandKey(
     {

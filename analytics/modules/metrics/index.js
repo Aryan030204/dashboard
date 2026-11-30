@@ -31,6 +31,7 @@ const { buildIntentFunnelController } = require('./intentFunnelController');
 const { buildIntentFunnelService } = require('../../services/intentFunnelService');
 const { buildHeatmapController } = require('./heatmapController');
 const { buildHeatmapService } = require('../../services/heatmapService');
+const { buildTierWiseController } = require('./tierWiseController');
 const {
   getDefaultRedisClient,
   getInventoryTopProductSalesCache,
@@ -77,6 +78,7 @@ function buildMetricsRouter(sequelize) {
     readTopProductsCache,
   });
   const heatmap = buildHeatmapController({ heatmapService: buildHeatmapService() });
+  const tierWise = buildTierWiseController();
 
   const apiKeyAuth = createApiKeyAuthMiddleware(sequelize, ['metrics:read']);
   const protectedBrand = [requireTrustedPrincipal, brandContext];
@@ -165,6 +167,7 @@ function buildMetricsRouter(sequelize) {
     brandContext,
     heatmap.getHeatmapElements,
   );
+  router.get('/geo-summary', requirePermission('tier_wise_panel'), brandContext, tierWise.geoSummary);
   router.get('/monthly-trend', ...protectedBrand, trend.monthlyTrend);
   router.get('/hourly-product-sessions/export', requireTrustedAuthor, brandContext, product.hourlyProductSessionsExport);
   router.get('/product-types', authOrApiKey, ensureBrandDb, product.productTypes);

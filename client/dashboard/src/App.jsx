@@ -53,6 +53,7 @@ import {
   Presentation,
   Truck,
   Tags,
+  MapPin,
 } from "lucide-react";
 
 const MOBILE_NAV_ITEMS = [
@@ -68,6 +69,7 @@ const MOBILE_NAV_ITEMS = [
   { id: "pnl", label: "P&L", icon: Wallet },
   { id: "ads", label: "Ads", icon: Megaphone },
   { id: "marketplace-history", label: "Marketplace history", icon: Tags },
+  { id: "tier-wise", label: "Tier-Wise Data", icon: MapPin },
   { id: "health-monitor", label: "Health Monitor", icon: HeartPulse },
   { id: "alerts", label: "Alerts", icon: Bell },
   { id: "requests", label: "Requests", icon: ClipboardList },
@@ -94,6 +96,7 @@ const TAB_ROUTE_MAP = {
   pnl: "/pnl",
   ads: "/ads",
   "marketplace-history": "/marketplace-history",
+  "tier-wise": "/tier-wise",
   "health-monitor": "/health-monitor",
   alerts: "/alerts",
   requests: "/requests",
@@ -207,6 +210,7 @@ import AdsRouteContainer from "./routes/AdsRouteContainer.jsx";
 import WeeklyReportsRouteContainer from "./routes/WeeklyReportsRouteContainer.jsx";
 import NddSlaRouteContainer from "./routes/NddSlaRouteContainer.jsx";
 import MarketplaceHistoryRouteContainer from "./routes/MarketplaceHistoryRouteContainer.jsx";
+import TierWiseRouteContainer from "./routes/TierWiseRouteContainer.jsx";
 const MobileFilterDrawer = lazy(
   () => import("./components/MobileFilterDrawer.jsx"),
 );
@@ -685,6 +689,11 @@ export default function App() {
     return hasPermission("marketplace_panel");
   }, [hasPermission, isAuthor]);
 
+  const canAccessTierWisePanel = useMemo(() => {
+    if (isAuthor) return true;
+    return hasPermission("tier_wise_panel");
+  }, [hasPermission, isAuthor]);
+
   // Managing (upload/publish/delete) is backend-enforced to elevated roles;
   // everyone else with this permission only gets the viewer.
   const canAccessWeeklyReportsPanel = useMemo(() => {
@@ -726,6 +735,7 @@ export default function App() {
     if (canAccessWeeklyReportsPanel) tabs.push("weekly-reports");
     if (canAccessNddSlaPanel) tabs.push("ndd-sla");
     if (canAccessMarketplacePanel) tabs.push("marketplace-history");
+    if (canAccessTierWisePanel) tabs.push("tier-wise");
     return tabs;
   }, [
     canAccessOverallSnapshotPanel,
@@ -742,6 +752,7 @@ export default function App() {
     canAccessWeeklyReportsPanel,
     canAccessNddSlaPanel,
     canAccessMarketplacePanel,
+    canAccessTierWisePanel,
     isAuthor,
   ]);
 
@@ -867,6 +878,16 @@ export default function App() {
       );
       return;
     }
+    if (authorTab === "tier-wise" && !canAccessTierWisePanel) {
+      navigate(
+        {
+          pathname: TAB_ROUTE_MAP[defaultLandingTab],
+          search: sanitizedSearch,
+        },
+        { replace: true },
+      );
+      return;
+    }
     if (authorTab === "marketplace-history" && !canAccessMarketplacePanel) {
       navigate(
         {
@@ -903,6 +924,7 @@ export default function App() {
     canAccessWeeklyReportsPanel,
     canAccessNddSlaPanel,
     canAccessMarketplacePanel,
+    canAccessTierWisePanel,
     initialized,
     location.search,
     sanitizedSearch,
@@ -1399,7 +1421,8 @@ export default function App() {
       authorTab === "health-monitor" ||
       authorTab === "weekly-reports" ||
       authorTab === "ndd-sla" ||
-      authorTab === "marketplace-history"
+      authorTab === "marketplace-history" ||
+      authorTab === "tier-wise"
     ) {
       setProductOptions([DEFAULT_PRODUCT_OPTION]);
       setProductSelection(DEFAULT_PRODUCT_OPTION);
@@ -1972,7 +1995,8 @@ export default function App() {
       authorTab === "health-monitor" ||
       authorTab === "weekly-reports" ||
       authorTab === "ndd-sla" ||
-      authorTab === "marketplace-history"
+      authorTab === "marketplace-history" ||
+      authorTab === "tier-wise"
     ) {
       return;
     }
@@ -2335,6 +2359,15 @@ export default function App() {
             canUpload={canUploadNddSla}
           />
         );
+      case "tier-wise":
+        return (
+          <TierWiseRouteContainer
+            hasBrand={hasBrand}
+            activeBrandKey={activeBrandKey}
+            start={start}
+            end={end}
+          />
+        );
       case "marketplace-history":
         return (
           <MarketplaceHistoryRouteContainer hasBrand={hasBrand} activeBrandKey={activeBrandKey} />
@@ -2629,7 +2662,7 @@ export default function App() {
                     </Box>
                   )}
 
-                  {authorTab === "intent-funnel" && hasBrand && (
+                  {(authorTab === "intent-funnel" || authorTab === "tier-wise") && hasBrand && (
                     <Box
                       sx={{
                         mb: { xs: 0.5, md: 1 },
