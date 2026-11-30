@@ -34,7 +34,8 @@
     { "source": "/pnl", "destination": "/" },
     { "source": "/pnl/(.*)", "destination": "/" },
     { "source": "/ads", "destination": "/" },
-    { "source": "/marketplace-history", "destination": "/" }
+    { "source": "/marketplace-history", "destination": "/" },
+    { "source": "/tier-wise", "destination": "/" }
   ],
 
   "headers": [

@@ -56,6 +56,7 @@ const ALL_PERMISSIONS = Object.freeze([
   "pnl_panel",
   "ads_panel",
   "marketplace_panel",
+  "tier_wise_panel",
 ]);
 
 module.exports = { ALL_PERMISSIONS };

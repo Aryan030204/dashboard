@@ -29,6 +29,7 @@ import {
   Presentation,
   Truck,
   Tags,
+  MapPin,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -68,6 +69,7 @@ const ICONS = {
   Presentation,
   Truck,
   Tags,
+  MapPin,
 };
 const NAV_ITEMS = NAV_GROUPS.map((group) => ({
   ...group,

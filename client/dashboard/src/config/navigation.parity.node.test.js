@@ -23,6 +23,7 @@ const BASELINE = [
     ["pnl", "P&L", "Wallet"],
     ["ads", "Ads", "Megaphone"],
     ["marketplace-history", "Marketplace history", "Tags"],
+    ["tier-wise", "Tier-Wise Data", "MapPin"],
   ] },
   { group: "performance-ops", title: "Performance & Ops", items: [
     ["web-vitals", "Web Vitals", "Gauge"],
