@@ -1,13 +1,10 @@
 // node --test scripts/sequential-build.node.test.js
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("fs");
-const os = require("os");
-const path = require("path");
 const { EventEmitter } = require("events");
 const { buildSequentially } = require("./sequential-build");
 
-function fakeSpawn({ failOn = null, hangOn = null } = {}) {
+function fakeSpawn({ failOn = null } = {}) {
   const built = [];
   let running = 0;
   let peak = 0;
@@ -17,9 +14,7 @@ function fakeSpawn({ failOn = null, hangOn = null } = {}) {
     running += 1;
     peak = Math.max(peak, running);
     const child = new EventEmitter();
-    child.pid = 999999; // no such process: the kill falls back to child.kill
-    child.kill = () => { running -= 1; child.emit("close", null); };
-    if (service !== hangOn) setImmediate(() => { running -= 1; child.emit("close", service === failOn ? 17 : 0); });
+    setImmediate(() => { running -= 1; child.emit("close", service === failOn ? 17 : 0); });
     return child;
   };
   return { spawnImpl, built, peak: () => peak };
@@ -48,13 +43,5 @@ test("a refused resource check stops before the next build", async () => {
   let checks = 0;
   const status = await run(fake, { env: { PRE_BUILD_CHECK: "check.sh" }, checkImpl: () => ({ status: (checks += 1) > 1 ? 1 : 0 }) });
   assert.equal(status, 1);
-  assert.deepEqual(fake.built, ["a"]);
-});
-
-test("a build is killed when memory drops below the critical floor", async () => {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mem-")), "meminfo");
-  fs.writeFileSync(file, "MemAvailable:     102400 kB\n"); // 100 MB
-  const fake = fakeSpawn({ hangOn: "a" });
-  assert.equal(await run(fake, { env: { MEMINFO_FILE: file, CRITICAL_AVAILABLE_MEM_MB: "300" }, watchMs: 5 }), 1);
   assert.deepEqual(fake.built, ["a"]);
 });

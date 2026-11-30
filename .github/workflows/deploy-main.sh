@@ -1,18 +1,18 @@
 #!/bin/bash
 # Production deploy. Images are built while the current containers keep serving, one service at a time; they are only
-# stopped once every image has built. A refused resource check or a failed build leaves production untouched.
+# stopped once every image has built. A refused disk check or a failed build leaves production untouched.
 #
 # FIRST DEPLOY WITH CACHED BUILDS (and any deploy after a long gap or a base image change) is a CONTROLLED DEPLOYMENT:
 #   - run it in a quiet period;
 #   - watch `free -h`, `swapon --show`, `docker stats` and `docker system df` on the server throughout;
 #   - do not assume the cache makes it cheap: it may build everything from scratch;
-#   - if the host becomes critically short of memory, abort. The build is also killed automatically below
-#     CRITICAL_AVAILABLE_MEM_MB. Aborting during the build leaves the running containers alone.
+#   - nothing checks memory: if the host becomes critically short of it, abort by hand. Aborting during the build
+#     leaves the running containers alone.
 #
 # Nothing is pruned here: clean up old images and build cache by hand when the disk check refuses.
 #
 # Optional settings are read from ~/.datum-deploy.env on the server:
-#   MIN_AVAILABLE_MEM_MB, MAX_SWAP_USED_PCT, MIN_FREE_DISK_GB, CRITICAL_AVAILABLE_MEM_MB
+#   MIN_FREE_DISK_GB
 #   FORCE_CLEAN_BUILD=1   build without the cache (also how system packages get refreshed); remove it afterwards
 set -e
 
