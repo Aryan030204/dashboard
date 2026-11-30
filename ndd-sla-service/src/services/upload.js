@@ -27,7 +27,7 @@ function buildUploadService({ config, repo, pipeline, logger }) {
     active += 1;
     let claim;
     try {
-      claim = await repo.claimForUpload({ brandKey, reportDate, windows, lockedBy, uploadedBy: userId });
+      claim = await repo.claimForUpload({ brandKey, reportDate, windows, lockedBy, uploadedBy: userId, reserveAutomatic: config.autoEnabled });
     } catch (err) {
       active -= 1;
       throw err;

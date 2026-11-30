@@ -136,6 +136,11 @@ function getConfig(env = process.env) {
       lockStaleMs: toInt(env.NDD_SLA_LOCK_STALE_MS, 15 * 60000), // a lock this old without a heartbeat is a dead worker
       gokwikDeadlineHours: toInt(env.NDD_SLA_GOKWIK_DEADLINE_HOURS, 24), // after the window closes, waiting longer = GOKWIK_TIMEOUT
       lookbackDays: toInt(env.NDD_SLA_SCHEDULE_LOOKBACK_DAYS, 2), // report dates (ending today and earlier) the scheduler keeps ensuring
+      // Stopping the worker: time a run gets to finish, then the point at which it is released regardless. Both must
+      // stay below the container's stop_grace_period (60 s).
+      shutdownDrainMs: toInt(env.NDD_SLA_SHUTDOWN_DRAIN_MS, 15000),
+      shutdownHardMs: toInt(env.NDD_SLA_SHUTDOWN_HARD_MS, 45000),
+      pageHeartbeatMs: toInt(env.NDD_SLA_PAGE_HEARTBEAT_MS, 2000), // at most this often while reading shipment pages
     },
 
     // Gmail / GoKwik matching. Sender, subject pattern and filename pattern have NO defaults: production values are
@@ -178,6 +183,7 @@ function getConfig(env = process.env) {
       fields: { reference: env.NDD_EASYCOM_FIELD_REFERENCE || "", pickedAt: env.NDD_EASYCOM_FIELD_PICKED_AT || "" },
       maxPages: toInt(env.NDD_EASYCOM_MAX_PAGES, 1000),
       timeoutMs: toInt(env.NDD_EASYCOM_TIMEOUT_MS, 30000),
+      retryAfterMaxMs: toInt(env.NDD_EASYCOM_RETRY_AFTER_MAX_MS, 60000), // longest wait a Retry-After header can ask for
     },
   };
 }

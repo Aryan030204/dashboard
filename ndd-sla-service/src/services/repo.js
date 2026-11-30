@@ -9,7 +9,16 @@
 //     that keeps ONE previous generation and deletes anything older. Keeping it means a reader that fetched the run just
 //     before a re-run activated (a paging client, a long CSV export) still finds its rows; a failed attempt leaves the
 //     old report untouched.
-//   * attempts counts FAILED attempts only; polling for a file that has not arrived yet does not consume retries.
+//   * attempts counts FAILED attempts, including a worker that died holding the run (its lock went stale). Polling for a
+//     file that has not arrived yet, and a worker stopping cleanly (releaseRun), do not count.
+//
+// How an AUTO run leaves a worker's hands:
+//   completed            -> COMPLETED (terminal)
+//   failed, retryable    -> *_FAILED / WAITING_FOR_GOKWIK with next_attempt_at (attempts + 1)
+//   failed for good      -> *_FAILED, no next_attempt_at (terminal until requeued)
+//   worker stopping      -> same status, unlocked, due now (attempts unchanged)
+//   worker died          -> lock goes stale -> attempts + 1 -> same status, unlocked, due now
+//                           or, at maxAttempts, *_FAILED with WORKER_CRASH_LIMIT (terminal until requeued)
 const { PipelineError } = require("../errors");
 const { ensureLogger } = require("../logger");
 
@@ -118,7 +127,7 @@ function buildRepo(pool, { logger } = {}) {
     },
 
     // A lock without a heartbeat for lockStaleMs belongs to a dead worker. The run keeps its status and is picked up again.
-    async releaseStaleLocks(lockStaleMs, pauseMaxMs = null) {
+    async releaseStaleLocks(lockStaleMs, pauseMaxMs = null, { maxAttempts = null } = {}) {
       const seconds = Math.ceil(lockStaleMs / 1000);
       // A run paused while nobody holds it (waiting for the GoKwik email) has no process to time the pause out.
       if (pauseMaxMs) {
@@ -140,13 +149,59 @@ function buildRepo(pool, { logger } = {}) {
             AND status NOT IN ${TERMINAL_NO_CLAIM}`,
         [seconds],
       );
-      const [res] = await pool.query(
-        `UPDATE ndd_sla_runs SET locked_at = NULL, locked_by = NULL
-          WHERE locked_at IS NOT NULL AND locked_at < (UTC_TIMESTAMP() - INTERVAL ? SECOND) AND status NOT IN ${TERMINAL_NO_CLAIM}`,
-        [seconds],
-      );
-      if (res.affectedRows) log.warn("released stale run lock(s)", { count: res.affectedRows, olderThanSeconds: seconds });
-      return res.affectedRows || 0;
+      // A worker that died holding a run: counted, so a run that keeps killing its worker cannot retry for ever.
+      const released = await inTransaction(async (conn) => {
+        const [rows] = await conn.query(
+          `SELECT id, status, attempts FROM ndd_sla_runs
+            WHERE locked_at IS NOT NULL AND locked_at < (UTC_TIMESTAMP() - INTERVAL ? SECOND) AND status NOT IN ${TERMINAL_NO_CLAIM}
+            FOR UPDATE SKIP LOCKED`,
+          [seconds],
+        );
+        for (const row of rows) {
+          const attempts = Number(row.attempts) + 1;
+          const runId = Number(row.id);
+          if (maxAttempts !== null && attempts >= maxAttempts) {
+            const status = ["EASYCOM_FETCHING", "EASYCOM_FAILED"].includes(row.status) ? "EASYCOM_FAILED" : "PROCESSING_FAILED";
+            await conn.query(
+              `UPDATE ndd_sla_runs SET status = ?, attempts = ?, error_code = 'WORKER_CRASH_LIMIT',
+                 error_detail = 'The worker stopped unexpectedly too many times while processing this report.',
+                 next_attempt_at = NULL, locked_at = NULL, locked_by = NULL WHERE id = ?`,
+              [status, attempts, runId],
+            );
+            await addEvent(conn, runId, row.status, status, "recovery", { code: "WORKER_CRASH_LIMIT", attempts, final: true });
+            log.error("run failed: the worker died too many times while processing it", { run: runId, attempts });
+          } else {
+            // next_attempt_at makes it claimable even if the dead attempt had left a *_FAILED status behind
+            await conn.query(
+              "UPDATE ndd_sla_runs SET attempts = ?, next_attempt_at = UTC_TIMESTAMP(), locked_at = NULL, locked_by = NULL WHERE id = ?",
+              [attempts, runId],
+            );
+            await addEvent(conn, runId, row.status, row.status, "recovery", { recovered: true, attempts });
+          }
+        }
+        return rows.length;
+      });
+      if (released) log.warn("released stale run lock(s)", { count: released, olderThanSeconds: seconds });
+      return released;
+    },
+
+    // A worker that is stopping hands its run back: same status, due now, no attempt counted. Fenced like every write.
+    async releaseRun(runId, workerId) {
+      return inTransaction(async (conn) => {
+        const from = await lockedStatus(conn, runId, workerId);
+        // A cancel that was asked for but not yet seen is honoured here: an unlocked run flagged CANCEL is never claimed,
+        // so it would otherwise stay stuck. MySQL applies SET left to right, so `control` is cleared last.
+        await conn.query(
+          `UPDATE ndd_sla_runs SET status = IF(control = 'CANCEL', 'CANCELLED', status),
+             error_code = IF(control = 'CANCEL', 'CANCELLED', error_code),
+             next_attempt_at = IF(control = 'CANCEL', NULL, UTC_TIMESTAMP()),
+             control = IF(control = 'CANCEL', 'NONE', control), locked_at = NULL, locked_by = NULL
+           WHERE id = ? AND locked_by = ?`,
+          [runId, workerId],
+        );
+        await addEvent(conn, runId, from, from, workerId, { released: "shutdown" });
+        log.info("run released", { run: runId });
+      });
     },
 
     async claimNext(brandKey, workerId) {
@@ -397,12 +452,13 @@ function buildRepo(pool, { logger } = {}) {
 
     // Manual upload: every upload becomes a NEW report (next report_seq) for the date, created already locked for THIS
     // uploader in one transaction so the worker cannot grab it. Other reports of the date are untouched and stay served.
-    async claimForUpload({ brandKey, reportDate, windows, lockedBy, uploadedBy }) {
+    // `reserveAutomatic` (automatic mode on): report #1 of a date belongs to the automated report, so uploads start at 2.
+    async claimForUpload({ brandKey, reportDate, windows, lockedBy, uploadedBy, reserveAutomatic = false }) {
       return inTransaction(async (conn) => {
         const [[top]] = await conn.query(
           "SELECT COALESCE(MAX(report_seq), 0) AS top FROM ndd_sla_runs WHERE brand_key = ? AND report_date = ? FOR UPDATE", [brandKey, reportDate],
         );
-        const seq = Number(top.top) + 1;
+        const seq = Math.max(Number(top.top) + 1, reserveAutomatic ? 2 : 1);
         const [res] = await conn.query(
           `INSERT INTO ndd_sla_runs (brand_key, report_date, report_seq, source_mode, uploaded_by, status, locked_at, locked_by, started_at,
              ndd_window_start, ndd_window_end, other_window_start, other_window_end)
@@ -480,9 +536,10 @@ function buildRepo(pool, { logger } = {}) {
       return rows.map((r) => ({ name: r.name, total: Number(r.total) }));
     },
 
-    // The newest order date stored for a report (null when it has no orders).
+    // The newest order date stored for a report (null when it has no orders). Read from the hourly summary: it is built
+    // from every stored order, so it holds the same dates in a handful of rows instead of one per order.
     async lastOrderDate(runId, generation) {
-      const [rows] = await pool.query("SELECT MAX(order_date) AS last FROM ndd_sla_orders WHERE run_id = ? AND generation = ?", [runId, generation]);
+      const [rows] = await pool.query("SELECT MAX(order_date) AS last FROM ndd_sla_summary WHERE run_id = ? AND generation = ?", [runId, generation]);
       return rows[0]?.last || null;
     },
 

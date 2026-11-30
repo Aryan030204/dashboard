@@ -3,6 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { buildSequentially } = require("./sequential-build");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const ENV_PATH = path.join(ROOT_DIR, ".env");
@@ -120,13 +121,25 @@ const composeCommand = findComposeCommand(rawArgs);
 const serviceScopedCommands = new Set(["build", "up", "start", "restart", "stop", "rm"]);
 
 const finalArgs = injectComposeFiles(rawArgs, healthMonitorEnabled);
-if (composeCommand && serviceScopedCommands.has(composeCommand)) {
+// BUILD_SEQUENTIAL=1 (the production deploy): one image at a time instead of all in parallel.
+const sequential = composeCommand === "build" && process.env.BUILD_SEQUENTIAL === "1";
+if (composeCommand && serviceScopedCommands.has(composeCommand) && !sequential) {
   finalArgs.push(...buildServiceList(healthMonitorEnabled));
 }
 
 console.log(
   `[compose-stack] HEALTH_MONITOR=${healthMonitorEnabled ? "true" : "false"}${composeCommand && serviceScopedCommands.has(composeCommand) ? ` | services=${buildServiceList(healthMonitorEnabled).join(",")}` : ""}`,
 );
+
+if (sequential) {
+  buildSequentially({ services: buildServiceList(healthMonitorEnabled), composeArgs: finalArgs, cwd: ROOT_DIR })
+    .then((status) => process.exit(status))
+    .catch((error) => {
+      console.error("[compose-stack] sequential build failed", error);
+      process.exit(1);
+    });
+  return;
+}
 
 const result = spawnSync("docker", ["compose", ...finalArgs], {
   cwd: ROOT_DIR,
