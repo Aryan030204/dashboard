@@ -8,9 +8,11 @@ const {
 const { STATES, matchState } = require("../../../shared/utils/indiaStates");
 
 const range = { start: "2026-11-01", end: "2026-11-07" };
-const connection = ({ orders = [], sessions = [], error } = {}) => ({
+const connection = ({ orders = [], sessions = [], refunds = [], error } = {}) => ({
   query: jest.fn(async (sql) => {
     if (error) throw error;
+    if (sql.includes("returns_fact")) return refunds.map((row, i) => ({ order_id: String(i + 1), refunds: row.refunds }));
+    if (sql.includes("shopify_orders")) return refunds.map((row, i) => ({ order_id: String(i + 1), state: row.state, city: row.city }));
     return sql.includes("daily_citywise_summary") ? orders : sessions;
   }),
 });
@@ -51,15 +53,15 @@ describe("request", () => {
 describe("merge", () => {
   test("joins orders and sessions on state and city, whatever the case or spacing", () => {
     const rows = mergeRows(
-      [{ state: "Karnataka", city: "Bangalore", orders: "5", gross_revenue: "1999.50" }],
+      [{ state: "Karnataka", city: "Bangalore", orders: "5", revenue: "1999.50" }],
       [{ state: "KARNATAKA", city: " bangalore ", sessions: "200", atc_sessions: "30" }],
     );
-    expect(rows).toEqual([{ state: "KA", city: "bangalore", orders: 5, gross_revenue: 1694.49, sessions: 200, atc_sessions: 30 }]);
+    expect(rows).toEqual([{ state: "KA", city: "bangalore", orders: 5, gross_revenue: 1999.5, sessions: 200, atc_sessions: 30 }]);
   });
 
-  test("gross revenue is returned without 18% GST", () => {
-    const [row] = mergeRows([{ state: "Uttar Pradesh", city: "agra", orders: 1, gross_revenue: "1499.00" }], []);
-    expect(row.gross_revenue).toBe(1270.34);
+  test("gross revenue keeps GST, like the main dashboard's Gross Revenue", () => {
+    const [row] = mergeRows([{ state: "Uttar Pradesh", city: "agra", orders: 1, revenue: "1499.00" }], []);
+    expect(row.gross_revenue).toBe(1499);
   });
 
   test("keeps the same city name apart in two states", () => {
@@ -98,10 +100,13 @@ describe("service", () => {
     const out = await buildTierWiseService().getSummary({ conn, ...range });
     expect(out.stateAvailable).toBe(true);
     expect(out.rows).toEqual([{ state: "DL", city: "west", orders: 4, gross_revenue: 0, sessions: 100, atc_sessions: 10 }]);
-    expect(conn.query.mock.calls[0][0]).toContain("SUM(gross_revenue)");
+    expect(conn.query.mock.calls[0][0]).toContain("SUM(total_revenue)");
     expect(out.states).toHaveLength(36);
-    expect(conn.query).toHaveBeenCalledTimes(2);
-    const [[ordersSql, options], [sessionsSql]] = conn.query.mock.calls;
+    expect(conn.query).toHaveBeenCalledTimes(3);
+    const [[ordersSql, options], [sessionsSql], [refundsSql, refundOptions]] = conn.query.mock.calls;
+    expect(refundsSql).not.toContain("shopify_orders");
+    expect(refundsSql).toContain("event_type = 'REFUND'");
+    expect(refundOptions.replacements).toEqual([range.start, range.end]);
     expect(ordersSql).toContain("FROM daily_citywise_summary");
     expect(sessionsSql).toContain("FROM daily_city_sessions_summary_shopify");
     expect(options.replacements).toEqual([range.start, range.end]);
@@ -117,13 +122,33 @@ describe("service", () => {
     }
   });
 
-  test("a table without gross_revenue still gives orders, with no revenue", async () => {
+  test("takes refunds off their order's city", async () => {
+    const out = await buildTierWiseService().getSummary({
+      conn: connection({
+        orders: [{ state: "Goa", city: "panaji", orders: 3, revenue: "3540" }, { state: "Unknown", city: "Unknown", orders: 1, revenue: "118" }],
+        refunds: [
+          { state: "goa", city: "Panaji ", refunds: "1180" },
+          { state: null, city: null, refunds: "59" },
+          // refunded now, ordered before the range: a city with no orders in it
+          { state: "Kerala", city: "kochi", refunds: "236" },
+        ],
+      }),
+      ...range,
+    });
+    expect(out.rows.map((r) => [r.state, r.city, r.orders, r.gross_revenue])).toEqual([
+      ["GA", "panaji", 3, 2360],
+      [null, "unknown", 1, 59],
+      ["KL", "kochi", 0, -236],
+    ]);
+  });
+
+  test("a brand without a refunds table still gives orders, with no revenue", async () => {
     const conn = {
       query: jest.fn(async (sql) => {
-        if (sql.includes("gross_revenue")) {
-          throw { original: { code: "ER_BAD_FIELD_ERROR", errno: 1054, message: "Unknown column 'gross_revenue' in 'field list'" } };
+        if (sql.includes("returns_fact")) {
+          throw { original: { code: "ER_NO_SUCH_TABLE", errno: 1146, message: "Table 'X.returns_fact' doesn't exist" } };
         }
-        return sql.includes("daily_citywise_summary") ? [{ state: "Goa", city: "y", orders: 2 }] : [];
+        return sql.includes("daily_citywise_summary") ? [{ state: "Goa", city: "y", orders: 2, revenue: 10 }] : [];
       }),
     };
     const out = await buildTierWiseService().getSummary({ conn, ...range });
