@@ -1,5 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { Stack } from "@mui/material";
+import dayjs from "dayjs";
+import { defaultRange } from "../lib/oosTrend.js";
 import { EmptyStateCard, SectionFallback } from "./shared/RouteUi.jsx";
 import { PageHeader } from "../components/datum/index.js";
 
@@ -15,6 +17,8 @@ export default function InventoryRouteContainer({
 }) {
   // The product picked in the table, shown on the out-of-stock trend below it.
   const [selectedProduct, setSelectedProduct] = useState(null);
+  // One out-of-stock date range for the table's lost revenue column and the graph below it.
+  const [oosRange, setOosRange] = useState(() => defaultRange(dayjs().format("YYYY-MM-DD")));
 
   useEffect(() => {
     setSelectedProduct(null);
@@ -48,6 +52,7 @@ export default function InventoryRouteContainer({
           brandKey={activeBrandKey}
           startDate={productTableStart}
           endDate={productTableEnd}
+          oosRange={oosRange}
           selectedProductId={selectedProduct?.productId || null}
           onSelectProduct={handleSelectProduct}
         />
@@ -55,6 +60,8 @@ export default function InventoryRouteContainer({
       <Suspense fallback={<SectionFallback count={1} height={320} />}>
         <InventoryOosTrend
           brandKey={activeBrandKey}
+          range={oosRange}
+          onRangeChange={setOosRange}
           selectedProduct={selectedProduct}
           onSelectProduct={setSelectedProduct}
           onClearProduct={() => setSelectedProduct(null)}

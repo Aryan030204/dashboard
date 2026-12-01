@@ -84,6 +84,35 @@ function formatCurrency(value) {
   return `₹${Math.round(num).toLocaleString("en-IN")}`;
 }
 
+const LOST_REVENUE_TOOLTIP =
+  "Estimate of sales missed while out of stock in this range, based on the sales rate just before each stock-out. Includes GST. Stock-outs shorter than 24 hours are not estimated. The range is the one picked on the Out-of-stock chart.";
+
+const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+// The lost revenue cell: an amount (* when it needs care), "No estimate", or "—" for no stock-out.
+function LostRevenue({ row }) {
+  const estimated = Number(row.lost_estimated_count || 0);
+  const left = Number(row.lost_unestimated_count || 0);
+  if (!estimated && !left) return "—";
+  if (row.lost_revenue === null || row.lost_revenue === undefined) {
+    return (
+      <Tooltip arrow title={`${plural(left, "stock-out")} could not be estimated (for example shorter than 24 hours).`}>
+        <Box component="span" sx={{ color: "text.secondary" }}>No estimate</Box>
+      </Tooltip>
+    );
+  }
+  const notes = [
+    row.lost_low_confidence ? "Low confidence: limited sales history before a stock-out." : null,
+    left ? `Leaves out ${plural(left, "stock-out")} that could not be estimated.` : null,
+  ].filter(Boolean);
+  if (!notes.length) return formatCurrency(row.lost_revenue);
+  return (
+    <Tooltip arrow title={notes.join(" ")}>
+      <span>{formatCurrency(row.lost_revenue)} *</span>
+    </Tooltip>
+  );
+}
+
 function formatSku(value) {
   const raw = String(value || "").trim();
   return raw || "-";
@@ -112,7 +141,7 @@ function formatInventoryUpdatedAgo(value, nowValue = Date.now()) {
   return `inventory updated ${days} day${days === 1 ? "" : "s"} ago`;
 }
 
-function InventoryTable({ brandKey, startDate, endDate, selectedProductId = null, onSelectProduct = null }) {
+function InventoryTable({ brandKey, startDate, endDate, oosRange = null, selectedProductId = null, onSelectProduct = null }) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
   const [rows, setRows] = useState([]);
@@ -126,12 +155,23 @@ function InventoryTable({ brandKey, startDate, endDate, selectedProductId = null
   const [error, setError] = useState(null);
   const [search, setSearch] = useState("");
   const [updatedChipNow, setUpdatedChipNow] = useState(() => Date.now());
+  const [showLost, setShowLost] = useState(false);
+  const latestRequest = useRef(0);
+  const oosStart = oosRange?.start;
+  const oosEnd = oosRange?.end;
+  // A new stock-out range changes the amounts (and their order), so start again from the first page.
+  const [seenRange, setSeenRange] = useState(`${oosStart}|${oosEnd}`);
+  if (seenRange !== `${oosStart}|${oosEnd}`) {
+    setSeenRange(`${oosStart}|${oosEnd}`);
+    setPage(1);
+  }
   const [columnWidths, setColumnWidths] = useState({
-    product: 320,
+    product: 280,
     sku: 180,
-    sales: 160,
-    drr: 140,
-    doh: 140,
+    sales: 140,
+    lost: 160,
+    drr: 110,
+    doh: 110,
   });
 
   const resizingColumn = useRef(null);
@@ -150,6 +190,8 @@ function InventoryTable({ brandKey, startDate, endDate, selectedProductId = null
 
   const loadData = useCallback(async () => {
     if (!brandKey) return;
+    latestRequest.current += 1;
+    const request = latestRequest.current;
     setStatus("loading");
     setError(null);
 
@@ -164,7 +206,11 @@ function InventoryTable({ brandKey, startDate, endDate, selectedProductId = null
       inventoryPeriod: INVENTORY_PERIOD,
       inventoryOnly: true,
       search,
+      oosStart,
+      oosEnd,
     });
+    // a slower answer for an earlier page or range must not replace a newer one
+    if (request !== latestRequest.current) return;
 
     if (resp.error) {
       setStatus("failed");
@@ -174,8 +220,9 @@ function InventoryTable({ brandKey, startDate, endDate, selectedProductId = null
 
     setRows(Array.isArray(resp.rows) ? resp.rows : []);
     setTotalCount(Number(resp.total_count || 0));
+    setShowLost(resp.lost_revenue_available === true);
     setStatus("succeeded");
-  }, [brandKey, start, end, page, pageSize, sortBy, sortDir, search]);
+  }, [brandKey, start, end, page, pageSize, sortBy, sortDir, search, oosStart, oosEnd]);
 
   useEffect(() => {
     loadData();
@@ -194,10 +241,28 @@ function InventoryTable({ brandKey, startDate, endDate, selectedProductId = null
       { id: "product", label: "Product", align: "left" },
       { id: "sku", label: "SKU", align: "left" },
       { id: "sales", label: "Total Sales", align: "right" },
+      ...(showLost
+        ? [
+            {
+              id: "lost",
+              align: "right",
+              label: (
+                <Tooltip arrow title={LOST_REVENUE_TOOLTIP}>
+                  <Box component="span" sx={{ display: "inline-block", textAlign: "right", lineHeight: 1.25 }}>
+                    Est. revenue lost
+                    <Typography component="span" variant="caption" color="text.secondary" sx={{ display: "block", fontSize: 11 }}>
+                      {dayjs(oosStart).format("MMM D")} – {dayjs(oosEnd).format("MMM D")}
+                    </Typography>
+                  </Box>
+                </Tooltip>
+              ),
+            },
+          ]
+        : []),
       { id: "drr", label: `DRR (${INVENTORY_PERIOD})`, align: "right", sortable: false },
       { id: "doh", label: `DOH (${INVENTORY_PERIOD})`, align: "right", sortable: false },
     ],
-    [],
+    [showLost, oosStart, oosEnd],
   );
 
   const handleSort = useCallback(
@@ -206,6 +271,7 @@ function InventoryTable({ brandKey, startDate, endDate, selectedProductId = null
         product: "landing_page_path",
         sku: "sku",
         sales: "sales",
+        lost: "lost_revenue",
       };
       const nextSortBy = map[columnId] || "landing_page_path";
       const isAsc = activeColumn === columnId && sortDir === "asc";
@@ -270,9 +336,9 @@ function InventoryTable({ brandKey, startDate, endDate, selectedProductId = null
 
   useEffect(() => {
     if (isMobile) {
-      setColumnWidths({ product: 240, sku: 150, sales: 140, drr: 130, doh: 130 });
+      setColumnWidths({ product: 240, sku: 150, sales: 140, lost: 170, drr: 130, doh: 130 });
     } else {
-      setColumnWidths({ product: 320, sku: 180, sales: 160, drr: 140, doh: 140 });
+      setColumnWidths({ product: 280, sku: 180, sales: 140, lost: 160, drr: 110, doh: 110 });
     }
   }, [isMobile]);
 
@@ -282,8 +348,9 @@ function InventoryTable({ brandKey, startDate, endDate, selectedProductId = null
     const sales = Number(columnWidths.sales || 0);
     const drr = Number(columnWidths.drr || 0);
     const doh = Number(columnWidths.doh || 0);
-    return product + sku + sales + drr + doh;
-  }, [columnWidths]);
+    const lost = showLost ? Number(columnWidths.lost || 0) : 0;
+    return product + sku + sales + lost + drr + doh;
+  }, [columnWidths, showLost]);
 
   const inventoryUpdatedText = useMemo(() => {
     // Prefer calculation_date (the whole cache snapshot's timestamp) over the
@@ -439,7 +506,7 @@ function InventoryTable({ brandKey, startDate, endDate, selectedProductId = null
               <TableBody>
                 {status !== "loading" && rows.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={5} align="center" sx={{ py: 3, color: "text.secondary" }}>
+                    <TableCell colSpan={columns.length} align="center" sx={{ py: 3, color: "text.secondary" }}>
                       No data for the selected range.
                     </TableCell>
                   </TableRow>
@@ -515,6 +582,19 @@ function InventoryTable({ brandKey, startDate, endDate, selectedProductId = null
                     >
                       {formatCurrency(row.sales)}
                     </TableCell>
+                    {showLost && (
+                      <TableCell
+                        align="right"
+                        sx={{
+                          width: columnWidths.lost || "auto",
+                          minWidth: columnWidths.lost || "auto",
+                          maxWidth: columnWidths.lost || "auto",
+                          overflow: "hidden",
+                        }}
+                      >
+                        <LostRevenue row={row} />
+                      </TableCell>
+                    )}
                     <TableCell
                       align="right"
                       sx={{

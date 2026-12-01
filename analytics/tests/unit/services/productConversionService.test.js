@@ -359,6 +359,48 @@ describe("productConversionService", () => {
     expect(row.doh).toBe(60);
   });
 
+  test("inventory_only adds the lost revenue of every variant of a SKU, and sorts on it", async () => {
+    redisClient.scan.mockResolvedValue(["0", []]);
+    const item = (variant, sku) => ({ product_id: variant, product_title: sku, variant_id: variant, sku, drr_7d: 1 });
+    redisClient.get.mockImplementation((key) =>
+      Promise.resolve(
+        key === "Inventory_cache:lost-shop"
+          ? JSON.stringify({ items: [item(11, "A"), item(12, "A"), item(21, "B"), item(31, "C")] })
+          : null,
+      ),
+    );
+    const estimate = (variant, amount) => ({
+      variant_id: variant,
+      started_at: "2026-08-18 00:00:00",
+      ended_at: "2026-08-18 10:00:00",
+      estimated_lost_revenue: amount,
+      calculation_status: "OK",
+    });
+    const conn = { query: jest.fn(async () => [estimate("11", "10"), estimate("12", "5"), estimate("21", "40")]) };
+
+    const service = buildProductConversionService();
+    const normalized = service.normalizeProductConversionRequest(
+      {
+        start: "2026-08-18",
+        end: "2026-08-18",
+        inventory_only: "true",
+        sort_by: "lost_revenue",
+        oos_start: "2026-08-17",
+        oos_end: "2026-08-19",
+      },
+      { timezone: "Asia/Kolkata" },
+    );
+    const response = await service.getProductConversion({
+      ...normalized.spec,
+      conn,
+      resolveShopSubdomain: () => "lost-shop",
+    });
+
+    expect(response.lost_revenue_available).toBe(true);
+    expect(response.rows.map((r) => [r.sku, r.lost_revenue])).toEqual([["B", 40], ["A", 15], ["C", null]]);
+    expect(response.rows[0].variant_ids).toBeUndefined();
+  });
+
   test("non-inventory-only path merges drr_/doh_ fields directly from the new cache shape", async () => {
     redisClient.get.mockImplementation((key) => {
       if (key === "Inventory_cache:ajmal-perfumes-india") {

@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import dayjs from "dayjs";
 import {
   Autocomplete,
   Box,
@@ -24,11 +23,10 @@ import {
 } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import {
-  Area,
-  AreaChart,
   Bar,
   BarChart,
-  CartesianGrid,
+  LabelList,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip as ChartTooltip,
   XAxis,
@@ -40,7 +38,6 @@ import {
   MAX_RANGE_DAYS,
   buildFilterOptions,
   clampRange,
-  defaultRange,
   filterOptions,
   formatBucketTitle,
   formatDuration,
@@ -51,6 +48,7 @@ import {
   optionText,
   resolveGranularity,
   suggestGranularity,
+  toChartData,
 } from "../lib/oosTrend.js";
 
 const COLORS = {
@@ -82,19 +80,68 @@ function Stat({ label, value, hint }) {
   );
 }
 
-// A small caption above a chart panel: coloured dot(s) and what the panel shows.
-function PanelTitle({ items }) {
+// How to read the chart, in one line.
+function ChartLegend({ granularity }) {
+  const items = [
+    { mark: "▲", color: COLORS.newOos, label: "Went out of stock" },
+    { mark: "▼", color: COLORS.restocked, label: "Came back" },
+    { mark: "12", color: COLORS.oos, label: `Top number: variants out at the end of the ${granularity === "hourly" ? "hour" : "day"}` },
+  ];
   return (
-    <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 0.5, pl: 0.5 }}>
+    <Stack direction="row" flexWrap="wrap" columnGap={2} rowGap={0.5} sx={{ mb: 0.5, pl: 0.5 }}>
       {items.map((item) => (
-        <Stack key={item.label} direction="row" spacing={0.75} alignItems="center">
-          <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: item.color }} />
-          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
-            {item.label}
-          </Typography>
-        </Stack>
+        <Typography key={item.label} variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
+          <Box component="span" sx={{ color: item.color, fontWeight: 700, mr: 0.75 }}>
+            {item.mark}
+          </Box>
+          {item.label}
+        </Typography>
       ))}
     </Stack>
+  );
+}
+
+// One column per day (or hour): newly out of stock goes up, restocked goes down, the total sits above.
+export function OosChart({ data, granularity, isMobile, theme }) {
+  const valueLabels = data.length <= 31;
+  const signed = (value) => (value > 0 ? `+${nfInt.format(value)}` : value < 0 ? nfInt.format(value) : "");
+  const axisText = { fontSize: 11, fill: theme.palette.text.secondary };
+  return (
+    <BarChart data={data} stackOffset="sign" margin={{ top: 4, right: 12, left: 12, bottom: 0 }}>
+      <XAxis
+        xAxisId="total"
+        orientation="top"
+        dataKey="label"
+        tickLine={false}
+        axisLine={false}
+        interval={0}
+        tickFormatter={(_label, index) => data[index]?.total_label || ""}
+        tick={{ fontSize: 12, fontWeight: 700, fill: COLORS.oos }}
+      />
+      <XAxis
+        dataKey="label"
+        tickLine={false}
+        axisLine={false}
+        tickMargin={8}
+        minTickGap={isMobile ? 18 : 12}
+        interval="preserveStartEnd"
+        tickFormatter={(label) => formatTick(label, granularity)}
+        tick={axisText}
+      />
+      {/* No scale to read: every bar carries its own number. The padding leaves room for those numbers. */}
+      <YAxis hide domain={[(min) => Math.min(min, -1) * 1.35, (max) => Math.max(max, 1) * 1.35]} />
+      <ReferenceLine y={0} stroke={theme.palette.divider} />
+      <ChartTooltip cursor={{ fill: alpha(theme.palette.divider, 0.2) }} content={<TrendTooltip granularity={granularity} />} />
+      {/* Both series share a stack so a day's two bars sit in the same column. */}
+      <Bar dataKey="new_oos" stackId="moves" fill={COLORS.newOos} maxBarSize={22} isAnimationActive={false}>
+        {valueLabels ? <LabelList dataKey="new_oos" position="top" formatter={signed} style={axisText} /> : null}
+      </Bar>
+      <Bar dataKey="back_down" stackId="moves" fill={COLORS.restocked} maxBarSize={22} isAnimationActive={false}>
+        {valueLabels ? <LabelList dataKey="back_down" position="top" formatter={signed} style={axisText} /> : null}
+      </Bar>
+      {/* Draws nothing; gives the top axis a series so that it is rendered. */}
+      <Bar xAxisId="total" dataKey="none" legendType="none" isAnimationActive={false} />
+    </BarChart>
   );
 }
 
@@ -356,15 +403,11 @@ function ProductFilter({ options, loading, selection, onChange }) {
   );
 }
 
-function InventoryOosTrend({ brandKey, selectedProduct = null, onSelectProduct, onClearProduct }) {
+// `range` ({ start, end }) is owned by the page: the inventory table's lost revenue column uses it too.
+function InventoryOosTrend({ brandKey, range, onRangeChange, selectedProduct = null, onSelectProduct, onClearProduct }) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
-  const today = dayjs().format("YYYY-MM-DD");
-  const [range, setRange] = useState(() => defaultRange(today));
-  const [preferredGranularity, setPreferredGranularity] = useState(() => {
-    const initial = defaultRange(today);
-    return suggestGranularity(initial.start, initial.end);
-  });
+  const [preferredGranularity, setPreferredGranularity] = useState(() => suggestGranularity(range.start, range.end));
   const [state, setState] = useState({ status: "idle", data: null });
   const [filterList, setFilterList] = useState({ loading: false, options: [] });
 
@@ -401,12 +444,12 @@ function InventoryOosTrend({ brandKey, selectedProduct = null, onSelectProduct, 
 
   const handleRange = useCallback((startDay, endDay) => {
     const next = clampRange(startDay.format("YYYY-MM-DD"), endDay.format("YYYY-MM-DD"), MAX_RANGE_DAYS);
-    setRange(next);
+    onRangeChange(next);
     setPreferredGranularity(suggestGranularity(next.start, next.end));
-  }, []);
+  }, [onRangeChange]);
 
   const data = state.data;
-  const chartData = useMemo(() => (data?.buckets || []).map((b) => ({ ...b })), [data]);
+  const chartData = useMemo(() => toChartData(data?.buckets), [data]);
   const timezone = data?.timezone;
 
   // A brand whose database has no out-of-stock history has nothing to show: no empty card.
@@ -514,77 +557,10 @@ function InventoryOosTrend({ brandKey, selectedProduct = null, onSelectProduct, 
               </Box>
             ) : (
               <Box sx={{ opacity: state.status === "loading" ? 0.5 : 1, transition: "opacity 0.2s" }}>
-                {/* Two panels on the same time axis: how many are out of stock, then what happened in each bucket. */}
-                <PanelTitle items={[{ label: "Variants out of stock", color: COLORS.oos }]} />
-                <Box sx={{ width: "100%", height: 110 }}>
+                <ChartLegend granularity={granularity} />
+                <Box sx={{ width: "100%", height: 220 }}>
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={chartData} syncId="inventory-oos" margin={{ top: 6, right: 12, left: 0, bottom: 0 }}>
-                      <CartesianGrid vertical={false} strokeDasharray="3 3" stroke={alpha(theme.palette.divider, 0.5)} />
-                      <XAxis dataKey="label" hide />
-                      <YAxis
-                        allowDecimals={false}
-                        domain={[0, (max) => Math.max(1, max)]}
-                        tickLine={false}
-                        axisLine={false}
-                        width={36}
-                        tick={{ fontSize: 11, fill: theme.palette.text.secondary }}
-                      />
-                      <ChartTooltip
-                        cursor={{ stroke: theme.palette.divider, strokeDasharray: "4 4" }}
-                        content={<TrendTooltip granularity={granularity} />}
-                      />
-                      <Area
-                        type="stepAfter"
-                        dataKey="oos_count"
-                        stroke={COLORS.oos}
-                        strokeWidth={2}
-                        fill={COLORS.oos}
-                        fillOpacity={0.14}
-                        dot={false}
-                        connectNulls={false}
-                        isAnimationActive={false}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </Box>
-
-                <Box sx={{ mt: 1.5 }}>
-                  <PanelTitle
-                    items={[
-                      { label: "Went out of stock", color: COLORS.newOos },
-                      { label: "Back in stock", color: COLORS.restocked },
-                    ]}
-                  />
-                </Box>
-                <Box sx={{ width: "100%", height: 150 }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={chartData} syncId="inventory-oos" margin={{ top: 6, right: 12, left: 0, bottom: 0 }} barGap={2}>
-                      <CartesianGrid vertical={false} strokeDasharray="3 3" stroke={alpha(theme.palette.divider, 0.5)} />
-                      <XAxis
-                        dataKey="label"
-                        tickLine={false}
-                        axisLine={false}
-                        tickMargin={8}
-                        minTickGap={isMobile ? 18 : 12}
-                        interval="preserveStartEnd"
-                        tickFormatter={(label) => formatTick(label, granularity)}
-                        tick={{ fontSize: 11, fill: theme.palette.text.secondary }}
-                      />
-                      <YAxis
-                        allowDecimals={false}
-                        domain={[0, (max) => Math.max(1, max)]}
-                        tickLine={false}
-                        axisLine={false}
-                        width={36}
-                        tick={{ fontSize: 11, fill: theme.palette.text.secondary }}
-                      />
-                      <ChartTooltip
-                        cursor={{ fill: alpha(theme.palette.divider, 0.2) }}
-                        content={<TrendTooltip granularity={granularity} />}
-                      />
-                      <Bar dataKey="new_oos" fill={COLORS.newOos} maxBarSize={16} radius={[3, 3, 0, 0]} isAnimationActive={false} />
-                      <Bar dataKey="restocked" fill={COLORS.restocked} maxBarSize={16} radius={[3, 3, 0, 0]} isAnimationActive={false} />
-                    </BarChart>
+                    {OosChart({ data: chartData, granularity, isMobile, theme })}
                   </ResponsiveContainer>
                 </Box>
               </Box>

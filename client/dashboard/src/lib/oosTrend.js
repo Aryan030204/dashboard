@@ -87,6 +87,33 @@ export function formatDuration(minutes) {
   return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
 }
 
+// ---- chart ----------------------------------------------------------------------------------------------------
+
+// Past this many columns the totals above the chart are printed only where they change.
+const DENSE_COLUMNS = 14;
+
+// The chart's rows: restocks point downwards (back_down), and total_label is the number written above a column (the
+// variants out of stock at the end of it). With many columns it is written for the first and last known column and
+// where the total differs from the one last written, leaving room between numbers; the tooltip has every value.
+export function toChartData(buckets = []) {
+  const dense = buckets.length > DENSE_COLUMNS;
+  const gap = Math.max(1, Math.ceil(buckets.length / 40));
+  const known = (b) => b.oos_count !== null && b.oos_count !== undefined;
+  const last = buckets.reduce((found, b, i) => (known(b) ? i : found), -1);
+  let shownAt = -Infinity;
+  let shownValue = null;
+  return buckets.map((bucket, i) => {
+    const show =
+      known(bucket) &&
+      (!dense || i === last || (bucket.oos_count !== shownValue && i - shownAt >= gap && last - i >= gap));
+    if (show) {
+      shownAt = i;
+      shownValue = bucket.oos_count;
+    }
+    return { ...bucket, back_down: bucket.restocked ? -bucket.restocked : 0, total_label: show ? String(bucket.oos_count) : "" };
+  });
+}
+
 // ---- product / variant filter ---------------------------------------------------------------------------------
 
 export const FILTER_OPTION_LIMIT = 300;

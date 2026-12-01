@@ -770,6 +770,9 @@ export async function getProductConversion(args, options = {}) {
           : undefined,
       inventory_period: args.inventoryPeriod || "7d",
       inventory_only: args.inventoryOnly ? "true" : undefined,
+      // Inventory table: the stock-out range of its lost revenue column.
+      oos_start: args.oosStart,
+      oos_end: args.oosEnd,
     },
     args,
   );
@@ -804,6 +807,7 @@ export async function getProductConversion(args, options = {}) {
     page: Number(json?.page || 1),
     page_size: Number(json?.page_size || Number(params.page_size) || 10),
     range: json?.range || null,
+    lost_revenue_available: json?.lost_revenue_available === true,
     error: false,
   };
 }

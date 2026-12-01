@@ -20,6 +20,7 @@ import {
   IconButton,
   Tooltip,
   Typography,
+  Button,
   useMediaQuery,
 } from "@mui/material";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
@@ -619,6 +620,8 @@ export default function App() {
     "multiselectable_kpi_cards",
   );
 
+  const canAccessDashboard = hasPermission("dashboard_panel");
+
   const canAccessInventoryPanel = useMemo(() => {
     if (isAuthor) return true;
     return hasPermission("inventory_panel");
@@ -713,15 +716,11 @@ export default function App() {
     return hasPermission("ndd_sla_upload");
   }, [hasPermission, isAuthor]);
 
-  const defaultLandingTab = useMemo(() => {
-    if (isAuthor) return "overall-snapshot";
-    return canAccessOverallSnapshotPanel ? "overall-snapshot" : "dashboard";
-  }, [canAccessOverallSnapshotPanel, isAuthor]);
-
   const accessibleTabs = useMemo(() => {
     if (isAuthor) return null;
-    const tabs = ["dashboard"];
-    if (canAccessOverallSnapshotPanel) tabs.unshift("overall-snapshot");
+    const tabs = [];
+    if (canAccessOverallSnapshotPanel) tabs.push("overall-snapshot");
+    if (canAccessDashboard) tabs.push("dashboard");
     if (canAccessSessionAnalyticsPanel) tabs.push("session-analytics");
     if (canAccessDailyFunnelPanel) tabs.push("daily-funnel");
     if (canAccessIntentFunnelPanel) tabs.push("intent-funnel");
@@ -738,6 +737,7 @@ export default function App() {
     if (canAccessTierWisePanel) tabs.push("tier-wise");
     return tabs;
   }, [
+    canAccessDashboard,
     canAccessOverallSnapshotPanel,
     canAccessDailyFunnelPanel,
     canAccessIntentFunnelPanel,
@@ -756,12 +756,18 @@ export default function App() {
     isAuthor,
   ]);
 
+  // Where someone is sent on "/" or away from a tab they may not open: the first panel they have.
+  const defaultLandingTab = useMemo(() => {
+    if (isAuthor) return "overall-snapshot";
+    return accessibleTabs[0] || "dashboard";
+  }, [accessibleTabs, isAuthor]);
+
   useEffect(() => {
     if (!initialized) return;
-    if (authorTab === "overall-snapshot" && !canAccessOverallSnapshotPanel) {
+    if (authorTab === "overall-snapshot" && !canAccessOverallSnapshotPanel && defaultLandingTab !== "overall-snapshot") {
       navigate(
         {
-          pathname: TAB_ROUTE_MAP.dashboard,
+          pathname: TAB_ROUTE_MAP[defaultLandingTab],
           search: sanitizedSearch,
         },
         { replace: true },
@@ -1191,6 +1197,8 @@ export default function App() {
         dispatch(setBrand(normalized));
       }
 
+      // Picking a brand on the snapshot opens its Dashboard, for those who have it.
+      if (!canAccessDashboard) return;
       navigate(
         {
           pathname: TAB_ROUTE_MAP.dashboard,
@@ -1200,6 +1208,7 @@ export default function App() {
       );
     },
     [
+      canAccessDashboard,
       currentRouteTab,
       dispatch,
       handleAuthorBrandChange,
@@ -1379,7 +1388,8 @@ export default function App() {
     if (
       initialized &&
       !isAuthor &&
-      (!accessibleTabs || !accessibleTabs.includes(authorTab))
+      accessibleTabs.length > 0 &&
+      !accessibleTabs.includes(authorTab)
     ) {
       navigate(
         {
@@ -2220,6 +2230,32 @@ export default function App() {
     );
   }
 
+  // Nothing granted for this brand: say so, rather than showing a page they have no access to.
+  if (!isAuthor && accessibleTabs.length === 0) {
+    return (
+      <ThemeProvider theme={theme}>
+        <CssBaseline />
+        <Stack spacing={2} alignItems="center" justifyContent="center" sx={{ minHeight: "100svh", px: 2, textAlign: "center" }}>
+          <Typography variant="h6">No panels assigned</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Your account has no panel access{activeBrandKey ? ` for ${activeBrandKey}` : ""}. Ask an admin to grant it.
+          </Typography>
+          {viewerBrands.length > 1 && (
+            <AuthorBrandSelector
+              brands={viewerBrands.map((key) => ({ key }))}
+              value={activeBrandKey}
+              loading={false}
+              onChange={(val) => dispatch(setBrand((val || "").toString().trim().toUpperCase()))}
+            />
+          )}
+          <Button variant="outlined" onClick={handleLogout}>
+            Log out
+          </Button>
+        </Stack>
+      </ThemeProvider>
+    );
+  }
+
   // Unified layout for both author and viewer roles
   const hasBrand = Boolean((activeBrandKey || "").trim());
   const brandsForSelector = isAuthor
@@ -2229,6 +2265,8 @@ export default function App() {
     ? authorBrands.length > 0
     : viewerBrands.length > 1;
   const activeRouteContent = (() => {
+    // A tab they may not open renders nothing while the redirect above takes effect.
+    if (!isAuthor && !accessibleTabs.includes(authorTab)) return null;
     switch (authorTab) {
       case "overall-snapshot":
         return (

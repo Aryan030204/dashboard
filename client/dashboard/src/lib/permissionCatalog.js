@@ -6,6 +6,7 @@
 
 const NAMES = {
   all: "All Access",
+  dashboard_panel: "Main Dashboard",
   overall_snapshot: "Summary Dashboard",
   requests_panel: "Requests (View & Raise)",
   requests_timeline: "Requests (View Timeline)",
@@ -106,6 +107,7 @@ export const CATEGORIES = [
   {
     label: "Dashboard",
     options: [
+      "dashboard_panel",
       "overall_snapshot",
       "requests_panel",
       "requests_timeline",

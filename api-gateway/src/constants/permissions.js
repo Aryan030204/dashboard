@@ -3,6 +3,7 @@
 // so the two never drift apart.
 const ALL_PERMISSIONS = Object.freeze([
   "all",
+  "dashboard_panel",
   "overall_snapshot",
   "requests_panel",
   "requests_timeline",
