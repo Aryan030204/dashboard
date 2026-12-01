@@ -937,7 +937,8 @@ export default function App() {
     navigate,
   ]);
 
-  const showSidebar = isAuthor || (accessibleTabs && accessibleTabs.length > 1);
+  // Also with a single panel: the sidebar carries the Datum logo.
+  const showSidebar = isAuthor || accessibleTabs.length > 0;
 
   // Derived arrays/labels for product multi-select used directly by child components
   const selectedProductIds = useMemo(() => {
@@ -2478,7 +2479,7 @@ export default function App() {
             bgcolor: "background.default",
           }}
         >
-          {/* Sidebar Navigation - for authors OR viewers with multiple tabs */}
+          {/* Sidebar Navigation - for authors and viewers with at least one panel */}
           {showSidebar && (
             <Sidebar
               open={isMobile ? sidebarOpen : desktopSidebarOpen}
