@@ -1,5 +1,6 @@
 node_modules
 .env
+.env.*
 # OpenResty / NGINX runtime files
 api-gateway/client_body_temp/
 api-gateway/proxy_temp/

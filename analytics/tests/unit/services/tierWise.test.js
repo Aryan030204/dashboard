@@ -54,7 +54,12 @@ describe("merge", () => {
       [{ state: "Karnataka", city: "Bangalore", orders: "5", gross_revenue: "1999.50" }],
       [{ state: "KARNATAKA", city: " bangalore ", sessions: "200", atc_sessions: "30" }],
     );
-    expect(rows).toEqual([{ state: "KA", city: "bangalore", orders: 5, gross_revenue: 1999.5, sessions: 200, atc_sessions: 30 }]);
+    expect(rows).toEqual([{ state: "KA", city: "bangalore", orders: 5, gross_revenue: 1694.49, sessions: 200, atc_sessions: 30 }]);
+  });
+
+  test("gross revenue is returned without 18% GST", () => {
+    const [row] = mergeRows([{ state: "Uttar Pradesh", city: "agra", orders: 1, gross_revenue: "1499.00" }], []);
+    expect(row.gross_revenue).toBe(1270.34);
   });
 
   test("keeps the same city name apart in two states", () => {

@@ -7,6 +7,11 @@ const { STATES, matchState } = require("../shared/utils/indiaStates");
 // sources the City filter uses. Both are written by the ETL, which also fills their `state` column. A brand whose
 // tables do not have that column yet answers { stateAvailable: false }. Without a `gross_revenue` column the rows
 // carry gross_revenue: null.
+//
+// The table's gross_revenue includes GST; the panel shows it without, assuming 18% on every item (the same rule as
+// the dashboard's Net Revenue).
+
+const GST_DIVISOR = 1.18;
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -60,7 +65,7 @@ function mergeRows(orderRows, sessionRows) {
   for (const record of sessionRows) add(record, ["sessions", "atc_sessions"]);
   return [...merged.values()]
     .filter((row) => row.orders || row.gross_revenue || row.sessions || row.atc_sessions)
-    .map((row) => ({ ...row, gross_revenue: Math.round(row.gross_revenue * 100) / 100 }));
+    .map((row) => ({ ...row, gross_revenue: Math.round((row.gross_revenue / GST_DIVISOR) * 100) / 100 }));
 }
 
 function buildTierWiseService() {
