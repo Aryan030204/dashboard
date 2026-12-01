@@ -5,7 +5,7 @@ import { formatCount, formatMetric, formatRate, totals } from "./tierWiseFormat.
 const [, , WIDTH, HEIGHT] = MAP_VIEWBOX.split(" ").map(Number);
 const NOTHING = totals([]);
 
-function HoverCard({ title, data, at, money }) {
+function HoverCard({ title, data, at, money, tier, tiers }) {
   const [x, y] = at;
   // Kept inside the map: it opens towards the middle.
   const style = {
@@ -16,20 +16,30 @@ function HoverCard({ title, data, at, money }) {
   return (
     <div className="tw-tip" style={style} role="status">
       <strong>{title}</strong>
+      {tier ? <div><span>Tier</span><b>{tier}</b></div> : null}
       <div><span>Orders</span><b>{formatCount(data.orders)}</b></div>
       <div><span>Gross revenue</span><b>{formatMetric("grossRevenue", data.grossRevenue, money)}</b></div>
       <div><span>Sessions</span><b>{formatCount(data.sessions)}</b></div>
       <div><span>ATC sessions</span><b>{formatCount(data.atcSessions)}</b></div>
       <div><span>CVR</span><b>{formatRate(data.cvr)}</b></div>
       <div><span>ATC rate</span><b>{formatRate(data.atcRate)}</b></div>
+      {tiers?.length ? (
+        <section>
+          <em>Orders by city tier</em>
+          {tiers.map((item) => (
+            <div key={item.label}><span>{item.label}</span><b>{formatCount(item.orders)}</b></div>
+          ))}
+        </section>
+      ) : null}
     </div>
   );
 }
 
 // `colors` shades the states by the picked KPI; a state without a colour has no data for it. `selected` is the code
-// of the outlined state and `city` is { name, totals, point } when one is chosen. Hovering, focusing or tapping a
+// of the outlined state and `city` is { name, totals, point, tier } when one is chosen. `tiers` holds each state's
+// orders by city tier. Hovering, focusing or tapping a
 // state or the city dot opens its numbers.
-function IndiaMap({ names, stats, colors, selected, city, money, onSelectState }) {
+function IndiaMap({ names, stats, tiers, colors, selected, city, money, onSelectState }) {
   const [active, setActive] = useState(null); // { code } of a state, or { city: true }
   const shape = selected ? MAP_STATES.find((item) => item.code === selected) : null;
   const hovered = active?.code ? MAP_STATES.find((item) => item.code === active.code) : null;
@@ -101,8 +111,8 @@ function IndiaMap({ names, stats, colors, selected, city, money, onSelectState }
           />
         ) : null}
       </svg>
-      {active?.city && point ? <HoverCard title={city.name} data={city.totals} at={point} money={money} /> : null}
-      {hovered ? <HoverCard title={names[hovered.code] || hovered.code} data={stats[hovered.code] || NOTHING} at={hovered.centre} money={money} /> : null}
+      {active?.city && point ? <HoverCard title={city.name} data={city.totals} tier={city.tier} at={point} money={money} /> : null}
+      {hovered ? <HoverCard title={names[hovered.code] || hovered.code} data={stats[hovered.code] || NOTHING} tiers={tiers[hovered.code]} at={hovered.centre} money={money} /> : null}
     </div>
   );
 }

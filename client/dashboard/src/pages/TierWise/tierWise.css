@@ -19,6 +19,8 @@
 .tw-tip strong { display: block; margin-bottom: 4px; }
 .tw-tip div { display: flex; justify-content: space-between; gap: 14px; font-variant-numeric: tabular-nums; }
 .tw-tip span { color: var(--dz-muted); }
+.tw-tip section { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--dz-line-2); }
+.tw-tip em { display: block; margin-bottom: 2px; font-style: normal; color: var(--dz-muted); }
 
 .tw-kpis .dz-mc.is-sel::after { background: var(--tw-metric); }
 .tw-swatch { display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; vertical-align: middle; }

@@ -20,6 +20,7 @@ import {
   unmappedTotals,
   validSelection,
 } from "./tierWiseFormat.js";
+import { TIERS, cityTier, groupByTier, tierLabel, tierRows } from "./tierWiseTiers.js";
 import "./tierWise.css";
 
 const NO_SELECTION = { state: null, city: null };
@@ -47,13 +48,16 @@ function useGeoSummary(brandKey, startDate, endDate, attempt) {
 
 export default function TierWisePage({ brandKey, startDate, endDate }) {
   const [picked, setPicked] = useState(NO_SELECTION);
+  const [tier, setTier] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const [metricKey, setMetricKey] = useState(METRICS[0].key);
   const { formatAmount } = useInrCurrency(brandKey, endDate);
   const money = useCallback((value) => formatAmount(value, { maximumFractionDigits: 0 }), [formatAmount]);
   const { data, loading, error } = useGeoSummary(brandKey, startDate, endDate, attempt);
 
-  const rows = data?.rows || NO_ROWS;
+  const allRows = data?.rows || NO_ROWS;
+  // A picked tier narrows everything below: cards, city list, map and notes.
+  const rows = useMemo(() => tierRows(allRows, tier), [allRows, tier]);
   const states = data?.states;
   const names = useMemo(() => Object.fromEntries((states || []).map((s) => [s.code, s.name])), [states]);
   const stateCodes = useMemo(
@@ -70,12 +74,28 @@ export default function TierWisePage({ brandKey, startDate, endDate }) {
   const mostlyUnmapped = ["orders", "sessions"].filter((key) => unmapped[key] > everything[key] / 2);
   // The shades compare every state over the date range, whatever is selected.
   const byState = useMemo(() => stateTotals(rows), [rows]);
+  // Orders of each state split by city tier, for the map's hover card.
+  const tiersByState = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.keys(byState).map((code) => [
+          code,
+          groupByTier(rows.filter((row) => row.state === code)).map((group) => ({
+            label: tierLabel(group.tier),
+            orders: totals(group.rows).orders,
+          })),
+        ]),
+      ),
+    [rows, byState],
+  );
+  const unlisted = useMemo(() => totals(allRows.filter((row) => !cityTier(row.city, row.state))), [allRows]);
   const shades = useMemo(() => shadeStates(byState, metricKey), [byState, metricKey]);
   const shadeRange = shades.max === null ? null : [formatMetric(metricKey, shades.min, money), formatMetric(metricKey, shades.max, money)];
   const stateName = selection.state ? names[selection.state] : null;
   const cityName = selection.city === null ? null : titleCase(selection.city);
   const point = cityName ? cityPoint(DISTRICT_POINTS, DISTRICT_ALIASES, selection.state, selection.city) : null;
-  const scope = cityName ? `${cityName}, ${stateName}` : stateName || "All India";
+  const place = cityName ? `${cityName}, ${stateName}` : stateName || "All India";
+  const scope = tier ? `${tierLabel(tier)} · ${place}` : place;
 
   const selectState = useCallback((code) => setPicked({ state: code, city: null }), []);
   const ready = data && data.stateAvailable !== false;
@@ -105,6 +125,15 @@ export default function TierWisePage({ brandKey, startDate, endDate }) {
       {ready && (
         <Stack spacing={2} sx={{ opacity: loading ? 0.6 : 1 }} aria-busy={loading}>
           <div className="tw-filters">
+            <Autocomplete
+              size="small"
+              className="tw-select"
+              options={TIERS}
+              value={tier}
+              onChange={(_, value) => setTier(value)}
+              getOptionLabel={tierLabel}
+              renderInput={(params) => <TextField {...params} label="Tier" placeholder="All tiers" />}
+            />
             <Autocomplete
               size="small"
               className="tw-select"
@@ -139,7 +168,9 @@ export default function TierWisePage({ brandKey, startDate, endDate }) {
             )}
           </div>
 
-          {rows.length === 0 && <Alert severity="info">No orders or sessions in this date range.</Alert>}
+          {rows.length === 0 && (
+            <Alert severity="info">No orders or sessions{tier ? ` from ${tierLabel(tier)} cities` : ""} in this date range.</Alert>
+          )}
           {mostlyUnmapped.map((key) => (
             <Alert severity="warning" key={key}>
               {formatCount(unmapped[key])} of {formatCount(everything[key])} {key} have no recognised state, so state and city
@@ -188,11 +219,17 @@ export default function TierWisePage({ brandKey, startDate, endDate }) {
               money={money}
               colors={shades.colors}
               selected={selection.state}
-              city={cityName ? { name: cityName, point, totals: view } : null}
+              city={cityName ? { name: cityName, point, totals: view, tier: tierLabel(cityTier(selection.city, selection.state)) } : null}
+              tiers={tiersByState}
               onSelectState={selectState}
             />
             {cityName && !point && (
               <p className="tw-note">{cityName} has no map position, so only its state is highlighted. Its numbers are in the cards above.</p>
+            )}
+            {(unlisted.orders > 0 || unlisted.sessions > 0) && (
+              <p className="tw-note">
+                Cities on no tier list: {formatCount(unlisted.orders)} orders and {formatCount(unlisted.sessions)} sessions. They are left out when a tier is picked.
+              </p>
             )}
             {(unmapped.orders > 0 || unmapped.sessions > 0) && (
               <p className="tw-note">
