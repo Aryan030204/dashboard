@@ -190,6 +190,7 @@ export default async function handler(req, res) {
       "/tenant",
       "/push",
       "/track",
+      "/custom-events",
       "/analytics",
       "/sessions",
       "/merchant-requests",

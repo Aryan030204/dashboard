@@ -3,7 +3,7 @@ const { monitorEventLoopDelay } = require("perf_hooks");
 const { Kafka, logLevel, CompressionTypes } = require("kafkajs");
 const { createSocketFactory } = require("./kafkaDns");
 
-// One shared Kafka producer for alerts-service. /track success means Kafka acknowledged
+// One shared Kafka producer for alerts-service. /custom-events success means Kafka acknowledged
 // the message (acks=all).
 //
 // Connection management is separate from the request path:

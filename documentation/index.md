@@ -59,7 +59,7 @@ Datum is a set of independently deployed Node.js services (plus one Lua/OpenRest
 
 ### 2.4 alerts-service
 
-**Purpose:** Handles alert configuration, inventory caching, event tracking, and push notifications. Provides CRUD for alert rules (author-only), refreshes an inventory cache from per-brand MySQL into Redis on a timer with a pipeline-key-gated ingest endpoint, tracks events (`/track`, with a public `/events` count endpoint), and delivers/manages FCM push notifications (`/push/receive`, `/push/register-token`, `/push/notifications`).
+**Purpose:** Handles alert configuration, inventory caching, event tracking, and push notifications. Provides CRUD for alert rules (author-only), refreshes an inventory cache from per-brand MySQL into Redis on a timer with a pipeline-key-gated ingest endpoint, tracks events (`/track` for the legacy CI / RS events, saved to MongoDB, and `/custom-events` for the Shopify web-pixel intent events, published to Kafka; plus a public `/events` count endpoint), and delivers/manages FCM push notifications (`/push/receive`, `/push/register-token`, `/push/notifications`).
 
 ### 2.5 merchant-requests-service
 

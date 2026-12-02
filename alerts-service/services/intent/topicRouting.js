@@ -1,7 +1,7 @@
 // Single place that maps an intent event to a Kafka topic (an event category, not one
 // topic per event name) and to its Kafka message key. To route a new event name to an
 // existing category, add it to KAFKA_EVENTS. Topics themselves are created by
-// kafka-service/topics.conf, never from /track.
+// kafka-service/topics.conf, never from /custom-events.
 
 const TOPICS = Object.freeze({
   CHECKOUT: "intent.checkout",
@@ -12,7 +12,7 @@ const TOPICS = Object.freeze({
 
 // Events that go to Kafka (the Shopify web pixel standard events). Anything not listed
 // here, such as checkout_initiated, buy_now and add_to_cart, stays on the legacy Mongo
-// path in /track.
+// path (POST /track).
 const KAFKA_EVENTS = new Set([
   "checkout_started",
   "product_added_to_cart",

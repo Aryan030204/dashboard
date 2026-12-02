@@ -3,7 +3,7 @@
 // occurred_at is the visitor's own device time (Shopify's event.timestamp). A device whose clock is hours ahead (BBB sees
 // 100-180 such events a day, and one in the year 2040) writes an actor cursor in the future, which used to make the
 // consumer's idle-session sweep close every live session. The consumer now caps its sweep clock too; this is the source-side
-// rule: an event more than FUTURE_TOLERANCE_MS ahead of the time /track received it is sessionized at the receipt time.
+// rule: an event more than FUTURE_TOLERANCE_MS ahead of the time /custom-events received it is sessionized at the receipt time.
 // The client's own value is never thrown away: it travels as client_occurred_at.
 //
 // 5 minutes comes from BBB 2026-11-12..14: honest events never run ahead of the server (the P99.9 of "client ahead of the

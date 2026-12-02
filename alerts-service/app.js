@@ -318,11 +318,10 @@ app.post("/inventory", requirePipelineKey, async (req, res) => {
   }
 });
 
-// ---- Intent events: /track -> Kafka -------------------------------------------
-// Only payloads with an event_name take this path (see controllers/trackIntent.js).
-// RS and CI payloads fall through to the existing handler below, unchanged.
-const { createIntentTrack } = require("./controllers/trackIntent");
-const { createLegacyTrack } = require("./controllers/trackLegacy");
+// ---- Event endpoints: /custom-events -> Kafka, /track -> Mongo -----------------
+// Web-pixel intent events go to POST /custom-events (Kafka); the legacy CI / RS events stay on POST /track (Mongo).
+// See routes/trackRoutes.js.
+const { mountTrackRoutes } = require("./routes/trackRoutes");
 const { createKafkaPublisher } = require("./services/intent/kafkaProducer");
 const { createBrandAllowlist } = require("./services/intent/brandAllowlist");
 
@@ -335,14 +334,7 @@ try {
   logger.error(`[alerts-service] intent brand allow-list invalid: ${err.message}`);
 }
 const kafkaPublisher = createKafkaPublisher({ logger });
-const intentTrack = createIntentTrack({
-  publisher: kafkaPublisher,
-  brandAllowlist: intentBrandAllowlist,
-  logger,
-});
-
-// Kafka events are handled above; everything else takes the legacy Mongo handler.
-app.post("/track", intentTrack, createLegacyTrack({ Session, logger }));
+mountTrackRoutes(app, { publisher: kafkaPublisher, brandAllowlist: intentBrandAllowlist, Session, logger });
 
 // Fully public — no auth, no gateway trust headers, no nginx-level gating.
 // Returns a count of session events matching { event, shop } from either the
@@ -807,7 +799,7 @@ async function start() {
       captureError(err, null, { type: "mongo_connection" });
     });
     logger.info("[alerts-service] Mongo connected");
-    kafkaPublisher.start(); // non-blocking; /track answers 503 until Kafka connects
+    kafkaPublisher.start(); // non-blocking; /custom-events answers 503 until Kafka connects
     const port = Number(process.env.PORT || 5005);
     app.listen(port, () => {
       logger.info(`[alerts-service] listening on :${port}`);

@@ -51,14 +51,14 @@ async function start({ publish, allow = ALLOW } = {}) {
   const app = express();
   app.use(cors({ origin: true, credentials: true }));
   app.use(express.json());
-  app.post('/track', createIntentTrack({ publisher, brandAllowlist: allow, logger: SILENT }), (req, res) => {
+  app.post('/custom-events', createIntentTrack({ publisher, brandAllowlist: allow, logger: SILENT }), (req, res) => {
     fallthrough.push(req.body);
     res.status(201).json({ message: 'Session tracked successfully' });
   });
   return new Promise((resolve) => {
     const server = app.listen(0, '127.0.0.1', () =>
       resolve({
-        url: `http://127.0.0.1:${server.address().port}/track`,
+        url: `http://127.0.0.1:${server.address().port}/custom-events`,
         sent,
         fallthrough,
         close: () => new Promise((d) => (server.closeAllConnections?.(), server.close(d))),
