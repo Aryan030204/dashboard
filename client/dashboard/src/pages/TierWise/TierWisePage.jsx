@@ -3,15 +3,17 @@ import { Alert, Autocomplete, Button, Skeleton, Stack, TextField } from "@mui/ma
 import { MetricCell, MetricGrid, PageHeader, Panel } from "../../components/datum/index.js";
 import { getGeoSummary } from "../../lib/api.js";
 import { useInrCurrency } from "../../lib/currency.js";
+import AtcToggle from "./AtcToggle.jsx";
 import IndiaMap from "./IndiaMap.jsx";
+import TierWiseTable from "./TierWiseTable.jsx";
 import { DISTRICT_ALIASES, DISTRICT_POINTS } from "./indiaDistricts.js";
 import {
-  METRICS,
   cityOptions,
   cityPoint,
   formatCount,
   formatMetric,
   formatRate,
+  metricsFor,
   selectRows,
   shadeStates,
   stateTotals,
@@ -50,7 +52,11 @@ export default function TierWisePage({ brandKey, startDate, endDate }) {
   const [picked, setPicked] = useState(NO_SELECTION);
   const [tier, setTier] = useState(null);
   const [attempt, setAttempt] = useState(0);
-  const [metricKey, setMetricKey] = useState(METRICS[0].key);
+  // The card that shades the map ("atc" is the ATC card, whichever of its two figures it shows).
+  const [metricId, setMetricId] = useState("orders");
+  const [atcMode, setAtcMode] = useState("rate");
+  const cards = useMemo(() => metricsFor(atcMode), [atcMode]);
+  const metricKey = (cards.find((card) => card.id === metricId) || cards[0]).key;
   const { formatAmount } = useInrCurrency(brandKey, endDate);
   const money = useCallback((value) => formatAmount(value, { maximumFractionDigits: 0 }), [formatAmount]);
   const { data, loading, error } = useGeoSummary(brandKey, startDate, endDate, attempt);
@@ -180,21 +186,28 @@ export default function TierWisePage({ brandKey, startDate, endDate }) {
 
           <div className="dz-panel tw-kpis" style={{ "--tw-metric": shades.metric.ramp[1] }}>
             <MetricGrid columns={5} ariaLabel={`Summary for ${scope}`}>
-              {METRICS.map((metric) => (
+              {cards.map((metric) => (
                 <MetricCell
-                  key={metric.key}
+                  key={metric.id}
                   label={metric.label}
-                  extra={<span className="tw-swatch" style={{ background: metric.ramp[1] }} />}
+                  extra={
+                    <span className="tw-extra">
+                      {metric.id === "atc" ? <AtcToggle mode={atcMode} onChange={setAtcMode} /> : null}
+                      <span className="tw-swatch" style={{ background: metric.ramp[1] }} />
+                    </span>
+                  }
                   value={formatMetric(metric.key, view[metric.key], money)}
                   hint={
-                    metric.key === "atcSessions"
-                      ? `ATC rate ${formatRate(view.atcRate)}`
-                      : metric.key === "cvr"
-                        ? "Orders ÷ sessions"
-                        : scope
+                    metric.key === "atcRate"
+                      ? `${formatCount(view.atcSessions)} ATC sessions`
+                      : metric.key === "atcSessions"
+                        ? `ATC rate ${formatRate(view.atcRate)}`
+                        : metric.key === "cvr"
+                          ? "Orders ÷ sessions"
+                          : scope
                   }
                   selected={metric.key === metricKey}
-                  onClick={() => setMetricKey(metric.key)}
+                  onClick={() => setMetricId(metric.id)}
                 />
               ))}
             </MetricGrid>
@@ -237,6 +250,14 @@ export default function TierWisePage({ brandKey, startDate, endDate }) {
               </p>
             )}
           </Panel>
+
+          <TierWiseTable
+            rows={rows}
+            names={names}
+            atcMode={atcMode}
+            money={money}
+            fileTag={[brandKey, tier ? `tier${tier}` : null, startDate, endDate].filter(Boolean).join("-")}
+          />
         </Stack>
       )}
     </div>

@@ -24,6 +24,7 @@ import {
 import SkyToggle from "./ui/SkyToggle.jsx";
 import LayoutPanelsIcon from "./ui/LayoutPanelsIcon.jsx";
 import NotificationsMenu from "./NotificationsMenu.jsx";
+import WarningPill from "./WarningPill.jsx";
 
 export default function Header({
   user,
@@ -40,6 +41,7 @@ export default function Header({
   isAdmin = false,
   brandKey = "",
   pageTitle = "", // breadcrumb = current page title only
+  warning = null, // client warning text for this brand's users, or null
 }) {
   dayjs.extend(relativeTime);
   dayjs.extend(customParseFormat);
@@ -276,6 +278,7 @@ export default function Header({
                 gap: { xs: 1, md: 1.5 },
               }}
             >
+              {warning ? <WarningPill message={warning} /> : null}
               {updatedNode}
 
               {/* Notifications - Only for admins */}
@@ -330,6 +333,12 @@ export default function Header({
           </>
         )}
       </Toolbar>
+      {/* The mobile header has no "Updated" text to sit beside, so the warning gets its own strip. */}
+      {isMobile && warning ? (
+        <Box sx={{ pb: 1 }}>
+          <WarningPill message={warning} block />
+        </Box>
+      ) : null}
     </AppBar>
   );
 }

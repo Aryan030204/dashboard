@@ -17,12 +17,11 @@ function HoverCard({ title, data, at, money, tier, tiers }) {
     <div className="tw-tip" style={style} role="status">
       <strong>{title}</strong>
       {tier ? <div><span>Tier</span><b>{tier}</b></div> : null}
-      <div><span>Orders</span><b>{formatCount(data.orders)}</b></div>
-      <div><span>Gross revenue</span><b>{formatMetric("grossRevenue", data.grossRevenue, money)}</b></div>
       <div><span>Sessions</span><b>{formatCount(data.sessions)}</b></div>
-      <div><span>ATC sessions</span><b>{formatCount(data.atcSessions)}</b></div>
-      <div><span>CVR</span><b>{formatRate(data.cvr)}</b></div>
       <div><span>ATC rate</span><b>{formatRate(data.atcRate)}</b></div>
+      <div><span>Orders</span><b>{formatCount(data.orders)}</b></div>
+      <div><span>CVR</span><b>{formatRate(data.cvr)}</b></div>
+      <div><span>Gross revenue</span><b>{formatMetric("grossRevenue", data.grossRevenue, money)}</b></div>
       {tiers?.length ? (
         <section>
           <em>Orders by city tier</em>

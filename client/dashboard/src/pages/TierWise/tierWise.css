@@ -39,3 +39,13 @@
   .tw-select { width: 100%; }
   .tw-kpis .dz-mg { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.tw-extra { display: inline-flex; align-items: center; gap: 8px; }
+.tw-toggle { display: inline-flex; align-items: center; padding: 2px; border-radius: 999px; border: 1px solid var(--dz-line-2); background: var(--dz-sunk); }
+.tw-toggle-opt { padding: 1px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; line-height: 1.5; color: var(--dz-muted); cursor: pointer; }
+.tw-toggle-opt.is-on { background: #f59e0b; color: #fff; }
+.tw-toggle-opt:focus-visible { outline: 2px solid var(--dz-accent); outline-offset: 1px; }
+
+.tw-table-state { width: 220px; }
+.tw-pagesize { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; font-size: 12px; color: var(--dz-muted); }
+.tw-pagesize select { background: var(--dz-panel); color: var(--dz-text); border: 1px solid var(--dz-line-2); border-radius: 6px; padding: 2px 4px; font-size: 12px; }

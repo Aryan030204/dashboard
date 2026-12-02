@@ -1,4 +1,5 @@
 import { captureApiFailure } from "../observability.js";
+import { normalizeClientSettings } from "./clientWarning.js";
 import { chunkedUpload } from "./chunkedUpload.js";
 
 function resolveApiBase() {
@@ -369,26 +370,32 @@ export async function me() {
   }
 }
 
+// The warning settings. Admins get everything; a brand user gets only what applies to their own brands.
 export async function getClientSettings() {
   try {
     const res = await fetchWithAuth(`${API_BASE}/auth/client-settings`);
     const json = await res.json().catch(() => ({}));
-    if (!res.ok) return { dashboardBannerEnabled: false, error: true };
-    return { dashboardBannerEnabled: !!json?.settings?.dashboardBannerEnabled };
+    if (!res.ok) return { ...normalizeClientSettings(null), error: true };
+    return normalizeClientSettings(json?.settings);
   } catch {
-    return { dashboardBannerEnabled: false, error: true };
+    return { ...normalizeClientSettings(null), error: true };
   }
 }
 
-export async function updateClientSettings({ dashboardBannerEnabled }) {
+// Only the fields that are passed change.
+export async function updateClientSettings({ dashboardBannerEnabled, bannerMessage, bannerBrands }) {
+  const body = {};
+  if (dashboardBannerEnabled !== undefined) body.dashboard_banner_enabled = !!dashboardBannerEnabled;
+  if (bannerMessage !== undefined) body.banner_message = bannerMessage;
+  if (bannerBrands !== undefined) body.banner_brands = bannerBrands;
   const res = await fetchWithAuth(`${API_BASE}/auth/admin/client-settings`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ dashboard_banner_enabled: !!dashboardBannerEnabled }),
+    body: JSON.stringify(body),
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) return { error: json?.error || "Failed to update settings" };
-  return { dashboardBannerEnabled: !!json?.settings?.dashboardBannerEnabled };
+  return normalizeClientSettings(json?.settings);
 }
 
 export async function sendHeartbeat(meta = null) {

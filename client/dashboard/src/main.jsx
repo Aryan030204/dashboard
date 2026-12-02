@@ -13,10 +13,19 @@ import { store } from './state/store.js';
 import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import { initFrontendObservability } from './observability.js';
+import { applyPalette } from './design/applyPalette.js';
+import { loadStoredPalette } from './design/palettes.js';
 import ObservabilityErrorBoundary from './components/ObservabilityErrorBoundary.jsx';
 import { BrowserRouter } from 'react-router-dom';
 
 initFrontendObservability();
+
+// The saved palette is applied before the first paint, so the page never flashes the default colours.
+try {
+  applyPalette(localStorage.getItem('dashboard_theme_mode') === 'dark' ? 'dark' : 'light', loadStoredPalette());
+} catch {
+  // storage unavailable: the default palette stays
+}
 
 // Public, standalone pages that must render without the authenticated app.
 const PUBLIC_PAGES = {

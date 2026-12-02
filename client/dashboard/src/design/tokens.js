@@ -1,7 +1,9 @@
 // Datum design tokens, JS mirror of src/styles/datum-tokens.css.
 // MUI cannot read CSS variables for palette math (alpha(), lighten()), so the MUI theme is built from these values.
 // src/design/tokens.parity.node.test.js asserts this file and the CSS never drift apart.
-// Keep this file free of imports (it is loaded by `node --test`).
+// Imports only ./palettes.js (also plain JS), so it still loads under `node --test`.
+
+import { paletteOverrides } from "./palettes.js";
 
 export const LIGHT = {
   bg: "#F5F6F5",
@@ -86,10 +88,15 @@ export const DARK = {
 export const FONT_SANS = '"Geist", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif';
 export const FONT_MONO = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
 
-export const getTokens = (mode) => (mode === "dark" ? DARK : LIGHT);
+// The tokens of a mode, with the chosen palette's overrides on top (none for the default palette).
+export const getTokens = (mode, paletteId) => {
+  const base = mode === "dark" ? DARK : LIGHT;
+  const overrides = paletteId ? paletteOverrides(mode, paletteId) : null;
+  return overrides && Object.keys(overrides).length ? { ...base, ...overrides } : base;
+};
 
 // Series colors for charts (read-only helper; chart data is never touched).
-export const chartSeries = (mode) => {
-  const t = getTokens(mode);
+export const chartSeries = (mode, paletteId) => {
+  const t = getTokens(mode, paletteId);
   return [t.c1, t.c2, t.c3, t.c4, t.c5, t.c6];
 };

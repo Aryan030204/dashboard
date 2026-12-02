@@ -152,3 +152,9 @@ button.dz-mc:hover { background: var(--dz-hover); }
   .dz-phead .dz-h1, .dz-phead .dz-desc { display: none; }
   .dz-phead { padding-bottom: 8px; }
 }
+
+/* Client warning in the header (src/components/WarningPill.jsx) */
+.dz-warn { display: inline-flex; align-items: flex-start; gap: 6px; min-width: 0; max-width: min(520px, 44vw); padding: 5px 10px; border-radius: var(--dz-r-control); border: 1px solid var(--dz-warn); background: var(--dz-warn-bg); color: var(--dz-warn); font-size: 12px; font-weight: 500; line-height: 1.3; }
+.dz-warn svg { flex: none; margin-top: 1px; }
+.dz-warn-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.dz-warn-block { display: flex; width: 100%; max-width: none; box-sizing: border-box; padding: 6px 10px; }

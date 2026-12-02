@@ -4,9 +4,9 @@ import { getTokens, FONT_SANS, FONT_MONO } from "./tokens.js";
 // MUI theme built from the Datum tokens. Presentation only:
 // it changes how existing MUI components look, never what they do.
 // `mode` is "light" | "dark" (the same string App.jsx keeps in its `darkMode` state).
-export function createDatumTheme(mode = "light") {
+export function createDatumTheme(mode = "light", paletteId) {
   const isDark = mode === "dark";
-  const t = getTokens(mode);
+  const t = getTokens(mode, paletteId);
 
   return createTheme({
     palette: {
@@ -20,6 +20,8 @@ export function createDatumTheme(mode = "light") {
       text: { primary: t.text, secondary: t.muted, disabled: isDark ? "#626A7B" : "#9aa6a0" },
       divider: t.line,
       action: { hover: t.hover, selected: t["accent-soft"] },
+      // The resolved Datum tokens, for components that need a real colour value (alpha() cannot read CSS variables).
+      datumTokens: t,
     },
     shape: { borderRadius: 8 },
     typography: {

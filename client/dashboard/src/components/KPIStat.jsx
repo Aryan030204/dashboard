@@ -31,7 +31,7 @@ export default function KPIStat({
 }) {
   const theme = useTheme();
   // Today's green stays in light mode; dark mode follows the accent (real hex, because alpha() needs one).
-  const seriesColor = getTokens(theme.palette.mode).series;
+  const seriesColor = (theme.palette.datumTokens || getTokens(theme.palette.mode)).series;
   const accentColor = activeColor === "#10b981" ? seriesColor : activeColor;
   const selectedColor = seriesColor;
   const clickable = typeof onSelect === "function" && !unavailable;

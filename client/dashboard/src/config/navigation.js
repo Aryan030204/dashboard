@@ -55,8 +55,13 @@ export const NAV_GROUPS = [
       { id: "alerts", label: "Alerts", icon: "Bell" },
       { id: "traffic-split-config", label: "Configurations", icon: "SlidersHorizontal" },
       { id: "tenant-setup", label: "Tenant Setup", icon: "Store" },
-      { id: "client-settings", label: "Client Side Settings", icon: "Settings" },
     ],
+  },
+  // Open to everyone: appearance is each user's own; the client warning inside is shown to admins only.
+  {
+    group: "general",
+    label: "General",
+    items: [{ id: "settings", label: "Settings", icon: "Settings" }],
   },
 ];
 

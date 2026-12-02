@@ -38,7 +38,9 @@ const BASELINE = [
     ["alerts", "Alerts", "Bell"],
     ["traffic-split-config", "Configurations", "SlidersHorizontal"],
     ["tenant-setup", "Tenant Setup", "Store"],
-    ["client-settings", "Client Side Settings", "Settings"],
+  ] },
+  { group: "general", title: "General", items: [
+    ["settings", "Settings", "Settings"],
   ] },
 ].map((g) => ({ group: g.group, label: g.title, items: g.items.map(([id, label, icon]) => ({ id, label, icon })) }));
 
@@ -59,9 +61,9 @@ function ORIGINAL_FILTER(NAV_ITEMS, allowedTabs, isMobile) {
   return base;
 }
 
-test("five headed buckets, in order", () => {
+test("six headed buckets, in order", () => {
   assert.deepEqual(NAV_GROUPS.map((g) => g.label), [
-    "Overview", "Funnels", "Commerce", "Performance & Ops", "Admin",
+    "Overview", "Funnels", "Commerce", "Performance & Ops", "Admin", "General",
   ]);
 });
 
@@ -75,7 +77,8 @@ const FIXTURES = {
   dashboardOnly: ["dashboard"],
   partialViewer: ["overall-snapshot", "dashboard", "daily-funnel", "bundles", "ads"],
   withAdminGroupItems: ["dashboard", "session-analytics", "health-monitor"],
-  everythingNonAuthorCanSee: ["overall-snapshot", "dashboard", "session-analytics", "daily-funnel", "intent-funnel", "requests", "bundles", "inventory", "web-vitals", "pnl", "ads", "health-monitor", "weekly-reports", "ndd-sla"],
+  everythingNonAuthorCanSee: ["overall-snapshot", "dashboard", "session-analytics", "daily-funnel", "intent-funnel", "requests", "bundles", "inventory", "web-vitals", "pnl", "ads", "health-monitor", "weekly-reports", "ndd-sla", "settings"],
+  settingsOnly: ["settings"],
   unknownIdsIgnored: ["dashboard", "not-a-tab"],
   empty: [],
 };
@@ -91,10 +94,11 @@ for (const [name, allowedTabs] of Object.entries(FIXTURES)) {
   }
 }
 
-test("mobile hides only tenant-setup (client-settings stays listed)", () => {
+test("mobile hides only tenant-setup (settings stays listed)", () => {
   const ids = filterNavGroups(NAV_GROUPS, { allowedTabs: null, isMobile: true }).flatMap((g) => g.items.map((i) => i.id));
   assert.ok(!ids.includes("tenant-setup"));
-  assert.ok(ids.includes("client-settings"));
+  assert.ok(ids.includes("settings"));
+  assert.ok(!ids.includes("client-settings"), "the old Client Side Settings tab is gone");
 });
 
 test("config carries no permission data", () => {

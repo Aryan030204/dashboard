@@ -24,12 +24,14 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
-import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import Header from "./components/Header.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import LayoutPanelsIcon from "./components/ui/LayoutPanelsIcon.jsx";
 import SidebarToggle from "./components/ui/SidebarToggle.jsx";
 import { createDatumTheme } from "./design/muiTheme.js";
+import { applyPalette } from "./design/applyPalette.js";
+import { loadStoredPalette, storePalette } from "./design/palettes.js";
+import { warningFor } from "./lib/clientWarning.js";
 import { getPageTitle } from "./config/navigation.js";
 import MaintenanceScreen from "./components/MaintenanceScreen.jsx";
 import DailyInsightBar from "./components/DailyInsightBar.jsx";
@@ -77,7 +79,7 @@ const MOBILE_NAV_ITEMS = [
   { id: "weekly-reports", label: "Weekly Reports", icon: Presentation },
   { id: "ndd-sla", label: "NDD / SLA", icon: Truck },
   { id: "tenant-setup", label: "Tenant Setup", icon: Store },
-  { id: "client-settings", label: "Client Side Settings", icon: Settings },
+  { id: "settings", label: "Settings", icon: Settings },
   //  { id: "notifications-log", label: "Logs", icon: Bell },
   { id: "access", label: "Access", icon: ShieldCheck },
   { id: "traffic-split-config", label: "Traffic Config", icon: Table2 },
@@ -106,7 +108,7 @@ const TAB_ROUTE_MAP = {
   access: "/access-control",
   "traffic-split-config": "/configurations",
   "tenant-setup": "/tenant-setup",
-  "client-settings": "/client-settings",
+  settings: "/settings",
 };
 
 const ROUTE_TAB_MAP = Object.fromEntries(
@@ -222,6 +224,7 @@ const AuthorBrandSelector = lazy(
   () => import("./components/AuthorBrandSelector.jsx"),
 );
 const Footer = lazy(() => import("./components/Footer.jsx"));
+const SettingsPage = lazy(() => import("./pages/Settings/SettingsPage.jsx"));
 
 function formatDate(dt) {
   return dt ? dayjs(dt).format("YYYY-MM-DD") : undefined;
@@ -256,7 +259,7 @@ export default function App() {
     loginStatus,
     loginError,
     maintenanceMode,
-    dashboardBannerEnabled,
+    clientSettings,
   } = useAppSelector((state) => state.auth);
   const {
     range,
@@ -385,6 +388,10 @@ export default function App() {
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false); // Valid New State
   const [darkMode, setDarkMode] = useState(loadInitialThemeMode);
+  const [savedMode, setSavedMode] = useState(loadInitialThemeMode);
+  // The colour palette is a per-browser preference (Settings), kept in localStorage.
+  const [palette, setPalette] = useState(loadStoredPalette);
+  const [savedPalette, setSavedPalette] = useState(loadStoredPalette);
   const [isScrolled, setIsScrolled] = useState(false);
   const [productOptions, setProductOptions] = useState([
     DEFAULT_PRODUCT_OPTION,
@@ -457,6 +464,10 @@ export default function App() {
   };
 
   // Keep a data attribute on the body so global CSS (e.g., Polaris overrides) can react to theme changes.
+  useEffect(() => {
+    applyPalette(darkMode, palette);
+  }, [darkMode, palette]);
+
   useEffect(() => {
     document.body.dataset.theme = darkMode;
     if (darkMode === "dark") {
@@ -735,6 +746,8 @@ export default function App() {
     if (canAccessNddSlaPanel) tabs.push("ndd-sla");
     if (canAccessMarketplacePanel) tabs.push("marketplace-history");
     if (canAccessTierWisePanel) tabs.push("tier-wise");
+    // Everyone has Settings; it is not a panel that was granted, so the checks below leave it out.
+    tabs.push("settings");
     return tabs;
   }, [
     canAccessDashboard,
@@ -757,10 +770,15 @@ export default function App() {
   ]);
 
   // Where someone is sent on "/" or away from a tab they may not open: the first panel they have.
+  // The panels this user was granted (everything but Settings).
+  const panelTabs = useMemo(
+    () => (accessibleTabs ? accessibleTabs.filter((tab) => tab !== "settings") : null),
+    [accessibleTabs],
+  );
   const defaultLandingTab = useMemo(() => {
     if (isAuthor) return "overall-snapshot";
-    return accessibleTabs[0] || "dashboard";
-  }, [accessibleTabs, isAuthor]);
+    return panelTabs[0] || "dashboard";
+  }, [panelTabs, isAuthor]);
 
   useEffect(() => {
     if (!initialized) return;
@@ -938,7 +956,7 @@ export default function App() {
   ]);
 
   // Also with a single panel: the sidebar carries the Datum logo.
-  const showSidebar = isAuthor || accessibleTabs.length > 0;
+  const showSidebar = isAuthor || panelTabs.length > 0;
 
   // Derived arrays/labels for product multi-select used directly by child components
   const selectedProductIds = useMemo(() => {
@@ -1389,7 +1407,7 @@ export default function App() {
     if (
       initialized &&
       !isAuthor &&
-      accessibleTabs.length > 0 &&
+      panelTabs.length > 0 &&
       !accessibleTabs.includes(authorTab)
     ) {
       navigate(
@@ -1418,6 +1436,7 @@ export default function App() {
     defaultLandingTab,
     authorTab,
     accessibleTabs,
+    panelTabs,
     sanitizedSearch,
     navigate,
   ]);
@@ -1433,7 +1452,8 @@ export default function App() {
       authorTab === "weekly-reports" ||
       authorTab === "ndd-sla" ||
       authorTab === "marketplace-history" ||
-      authorTab === "tier-wise"
+      authorTab === "tier-wise" ||
+      authorTab === "settings"
     ) {
       setProductOptions([DEFAULT_PRODUCT_OPTION]);
       setProductSelection(DEFAULT_PRODUCT_OPTION);
@@ -1771,17 +1791,17 @@ export default function App() {
     );
   }, [authorTab, sanitizedSearch, navigate]);
 
+  // The header toggle keeps its choice at once.
   const handleToggleDarkMode = useCallback(() => {
-    setDarkMode((prev) => {
-      const next = prev === "light" ? "dark" : "light";
-      try {
-        localStorage.setItem(THEME_MODE_KEY, next);
-      } catch {
-        // Ignore storage write errors
-      }
-      return next;
-    });
-  }, []);
+    const next = darkMode === "light" ? "dark" : "light";
+    setDarkMode(next);
+    setSavedMode(next);
+    try {
+      localStorage.setItem(THEME_MODE_KEY, next);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [darkMode]);
 
   // Wrapper to prevent skeleton flash on refresh
   const handleFunnelData = useCallback((newData) => {
@@ -1809,10 +1829,38 @@ export default function App() {
   }, []);
 
   // Visual theme: built from the Datum design tokens (src/design). Presentation only.
-  const theme = useMemo(() => createDatumTheme(darkMode), [darkMode]);
+  const theme = useMemo(() => createDatumTheme(darkMode, palette), [darkMode, palette]);
 
   // Light-only theme for sign-in page
-  const lightTheme = useMemo(() => createDatumTheme("light"), []);
+  const lightTheme = useMemo(() => createDatumTheme("light", palette), [palette]);
+
+  // Settings: a palette or mode choice only previews; Save keeps it, Discard (or leaving the page) restores the saved look.
+  const handleAppearanceSave = useCallback(() => {
+    storePalette(palette);
+    setSavedPalette(palette);
+    try {
+      localStorage.setItem(THEME_MODE_KEY, darkMode);
+    } catch {
+      // Ignore storage write errors
+    }
+    setSavedMode(darkMode);
+  }, [palette, darkMode]);
+  const handleAppearanceRevert = useCallback(() => {
+    setPalette(savedPalette);
+    setDarkMode(savedMode);
+  }, [savedPalette, savedMode]);
+  // An unsaved preview ends as soon as the user leaves Settings.
+  useEffect(() => {
+    if (authorTab === "settings") return;
+    setPalette(savedPalette);
+    setDarkMode(savedMode);
+  }, [authorTab, savedPalette, savedMode]);
+
+  // The client warning for this brand's users, shown in the header on every page.
+  const headerWarning = useMemo(
+    () => warningFor(clientSettings, activeBrandKey, isAuthor),
+    [clientSettings, activeBrandKey, isAuthor],
+  );
 
   // Persist when range changes
   useEffect(() => {
@@ -2007,7 +2055,8 @@ export default function App() {
       authorTab === "weekly-reports" ||
       authorTab === "ndd-sla" ||
       authorTab === "marketplace-history" ||
-      authorTab === "tier-wise"
+      authorTab === "tier-wise" ||
+      authorTab === "settings"
     ) {
       return;
     }
@@ -2232,7 +2281,7 @@ export default function App() {
   }
 
   // Nothing granted for this brand: say so, rather than showing a page they have no access to.
-  if (!isAuthor && accessibleTabs.length === 0) {
+  if (!isAuthor && panelTabs.length === 0) {
     return (
       <ThemeProvider theme={theme}>
         <CssBaseline />
@@ -2443,7 +2492,6 @@ export default function App() {
       case "access":
       case "notifications-log":
       case "tenant-setup":
-      case "client-settings":
       case "traffic-split-config":
         return (
           <AdminRouteContainer
@@ -2458,6 +2506,23 @@ export default function App() {
             trafficSplitRules={trafficSplitRules}
             setTrafficSplitRules={setTrafficSplitRules}
           />
+        );
+      case "settings":
+        return (
+          <Suspense fallback={null}>
+            <SettingsPage
+              isAuthor={isAuthor}
+              authorBrands={authorBrands}
+              palette={palette}
+              savedPalette={savedPalette}
+              onPalettePreview={setPalette}
+              darkMode={darkMode}
+              savedMode={savedMode}
+              onModePreview={setDarkMode}
+              onSaveAppearance={handleAppearanceSave}
+              onRevertAppearance={handleAppearanceRevert}
+            />
+          </Suspense>
         );
       default:
         return null;
@@ -2565,6 +2630,7 @@ export default function App() {
                 onToggleDarkMode={handleToggleDarkMode}
                 brandKey={activeBrandKey}
                 pageTitle={getPageTitle(authorTab)}
+                warning={headerWarning}
                 showFilterButton={
                   showSidebar ||
                   hasPermission("product_filter") ||
@@ -2733,6 +2799,7 @@ export default function App() {
                     authorTab !== "tenant-setup" &&
                     authorTab !== "requests" &&
                     authorTab !== "web-vitals" &&
+                    authorTab !== "settings" &&
                     (isAuthor || showMultipleBrands) && (
                       <Box sx={{ mb: 1 }}>
                         <AuthorBrandSelector
@@ -2886,46 +2953,6 @@ export default function App() {
                       onSaved={() => setDailyInsightRefreshToken((t) => t + 1)}
                     />
                   )}
-                </Box>
-              )}
-
-              {authorTab === "dashboard" &&
-                !isAuthor &&
-                dashboardBannerEnabled && (
-                <Box
-                  sx={{
-                    width: "100%",
-                    maxWidth: 1320,
-                    mx: "auto",
-                    px: { xs: 1.5, sm: 2.5, md: 4 },
-                    pt: { xs: 1, md: 1.5 },
-                  }}
-                >
-                  <Stack
-                    direction="row"
-                    alignItems="center"
-                    spacing={1}
-                    sx={{
-                      px: 1.5,
-                      py: 0.75,
-                      borderRadius: "10px",
-                      border: "1px solid",
-                      borderColor: darkMode === "dark"
-                        ? "rgba(255,171,64,0.4)"
-                        : "rgba(237,108,2,0.35)",
-                      bgcolor: darkMode === "dark"
-                        ? "rgba(255,171,64,0.08)"
-                        : "rgba(237,108,2,0.06)",
-                    }}
-                  >
-                    <WarningAmberIcon
-                      fontSize="small"
-                      sx={{ color: "warning.main", flexShrink: 0 }}
-                    />
-                    <Typography variant="caption" color="text.secondary">
-                      Datum is facing some issues, data may have some discrepancies.
-                    </Typography>
-                  </Stack>
                 </Box>
               )}
 

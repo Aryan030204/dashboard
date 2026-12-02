@@ -9,6 +9,9 @@ import {
   formatCount,
   formatMetric,
   formatRate,
+  metricsFor,
+  sortTableRows,
+  tableRows,
   rampColor,
   shadeStates,
   stateTotals,
@@ -101,15 +104,17 @@ test("each KPI has its own ramp, and every ramp gets darker", () => {
   assert.equal(rampColor(METRICS[0].ramp, 1), METRICS[0].ramp[2]);
 });
 
+const ramp = (key) => METRICS.find((m) => m.key === key).ramp;
+
 test("the highest state is darkest and the lowest lightest, per KPI", () => {
   const byState = stateTotals(ROWS);
   const orders = shadeStates(byState, "orders");
   assert.deepEqual([orders.min, orders.max], [12, 20]);
-  assert.equal(orders.colors.MH, METRICS[0].ramp[2]);
-  assert.equal(orders.colors.KA, METRICS[0].ramp[0]);
+  assert.equal(orders.colors.MH, ramp("orders")[2]);
+  assert.equal(orders.colors.KA, ramp("orders")[0]);
   const sessions = shadeStates(byState, "sessions");
-  assert.equal(sessions.colors.KA, METRICS[1].ramp[2]);
-  assert.equal(sessions.colors.MH, METRICS[1].ramp[0]);
+  assert.equal(sessions.colors.KA, ramp("sessions")[2]);
+  assert.equal(sessions.colors.MH, ramp("sessions")[0]);
 });
 
 test("no value means no colour; equal values share one", () => {
@@ -117,7 +122,7 @@ test("no value means no colour; equal values share one", () => {
   assert.deepEqual(Object.keys(shadeStates(byState, "cvr").colors), ["MH"]);
   const equal = shadeStates(byState, "orders");
   assert.equal(equal.colors.KA, equal.colors.MH);
-  const nothing = { metric: METRICS[0], colors: {}, min: null, max: null };
+  const nothing = { metric: METRICS.find((m) => m.key === "orders"), colors: {}, min: null, max: null };
   assert.deepEqual(shadeStates({}, "orders"), nothing);
   // every order unmapped: states have sessions but no orders
   const unmappedOrders = stateTotals([row("KA", "a", 0, 50, 5), row(null, "b", 9, 0, 0)]);
@@ -136,4 +141,41 @@ test("gross revenue adds up, shades the map, and is blank when the table has non
   assert.deepEqual(shadeStates(stateTotals(none), "grossRevenue").colors, {});
   assert.equal(formatMetric("grossRevenue", null), DASH);
   assert.equal(formatMetric("grossRevenue", 5, (v) => `Rs ${v}`), "Rs 5");
+});
+
+test("the cards run Sessions, ATC, Orders, CVR, Gross revenue, and the ATC card is a rate or sessions", () => {
+  assert.deepEqual(metricsFor("rate").map((m) => m.key), ["sessions", "atcRate", "orders", "cvr", "grossRevenue"]);
+  assert.deepEqual(metricsFor("sessions").map((m) => m.key), ["sessions", "atcSessions", "orders", "cvr", "grossRevenue"]);
+  assert.deepEqual(metricsFor().map((m) => m.id), ["sessions", "atc", "orders", "cvr", "grossRevenue"]);
+  assert.equal(formatMetric("atcRate", 5.5), "5.50%");
+  assert.equal(formatMetric("atcRate", null), DASH);
+});
+
+test("the map can be shaded by ATC rate", () => {
+  const shades = shadeStates(stateTotals(ROWS), "atcRate");
+  assert.equal(shades.metric.label, "ATC rate");
+  assert.equal(shades.max, 25);
+  assert.ok(shades.colors.MH);
+});
+
+test("the table lists the states, then the cities of a picked state", () => {
+  const names = { KA: "Karnataka", MH: "Maharashtra" };
+  const states = tableRows(ROWS, {}, names);
+  assert.equal(states.level, "state");
+  assert.deepEqual(states.rows.map((r) => [r.kind, r.name, r.orders]), [
+    ["state", "Karnataka", 12],
+    ["state", "Maharashtra", 20],
+    ["unmapped", "Not mapped to a state", 3],
+  ]);
+  const cities = tableRows(ROWS, { state: "KA", city: "mysore" }, names);
+  assert.equal(cities.level, "city");
+  assert.deepEqual(cities.rows.map((r) => [r.name, r.orders, r.selected]), [["Bangalore", 10, false], ["Mysore", 2, true]]);
+  assert.equal(tableRows(ROWS.filter((r) => r.state), {}, names).rows.some((r) => r.kind === "unmapped"), false);
+});
+
+test("table sorting puts rows without a value last in both directions", () => {
+  const list = [{ name: "b", atcRate: 5 }, { name: "a", atcRate: null }, { name: "c", atcRate: 9 }];
+  assert.deepEqual(sortTableRows(list, "atcRate", "desc").map((r) => r.name), ["c", "b", "a"]);
+  assert.deepEqual(sortTableRows(list, "atcRate", "asc").map((r) => r.name), ["b", "c", "a"]);
+  assert.deepEqual(sortTableRows(list, "name", "asc").map((r) => r.name), ["a", "b", "c"]);
 });
