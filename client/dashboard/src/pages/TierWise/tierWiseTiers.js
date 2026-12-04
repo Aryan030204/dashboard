@@ -59,10 +59,18 @@ const TIER_BY_STATE_CITY = {
 // Delhi's addresses often name a part of the city ("West Delhi", "Rohini"), and "Goa" in the list is the whole state.
 const TIER_BY_STATE = { DL: 1, GA: 2 };
 
-// 1, 2 or 3; null for a city that is on none of the lists.
-export function cityTier(city, state = null) {
+// 1, 2 or 3 when the city is on one of the lists; null when it is on none.
+export function listedTier(city, state = null) {
   const key = lookupKey(city);
   return TIER_BY_STATE[state] || TIER_BY_STATE_CITY[state]?.[key] || TIER_BY_CITY.get(key) || null;
+}
+
+// True when the city is on none of the three lists (it is then counted as Tier 3).
+export const isUnlistedCity = (city, state = null) => listedTier(city, state) === null;
+
+// 1, 2 or 3. A city on none of the lists (and a blank or "Unknown" one) counts as Tier 3.
+export function cityTier(city, state = null) {
+  return listedTier(city, state) || 3;
 }
 
 // The rows of one tier's cities, or every row when no tier is picked.
@@ -70,9 +78,9 @@ export function tierRows(rows = [], tier = null) {
   return tier ? rows.filter((row) => cityTier(row.city, row.state) === tier) : rows;
 }
 
-// Rows split by tier: one group per tier that has rows, then the cities on no list (tier null).
+// Rows split by tier: one group per tier that has rows.
 export function groupByTier(rows = []) {
-  return [...TIERS, null]
+  return TIERS
     .map((tier) => ({ tier, rows: rows.filter((row) => cityTier(row.city, row.state) === tier) }))
     .filter((group) => group.rows.length);
 }

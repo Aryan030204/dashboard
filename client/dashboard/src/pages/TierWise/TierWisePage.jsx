@@ -22,7 +22,7 @@ import {
   unmappedTotals,
   validSelection,
 } from "./tierWiseFormat.js";
-import { TIERS, cityTier, groupByTier, tierLabel, tierRows } from "./tierWiseTiers.js";
+import { TIERS, cityTier, groupByTier, isUnlistedCity, tierLabel, tierRows } from "./tierWiseTiers.js";
 import "./tierWise.css";
 
 const NO_SELECTION = { state: null, city: null };
@@ -94,7 +94,7 @@ export default function TierWisePage({ brandKey, startDate, endDate }) {
       ),
     [rows, byState],
   );
-  const unlisted = useMemo(() => totals(allRows.filter((row) => !cityTier(row.city, row.state))), [allRows]);
+  const unlisted = useMemo(() => totals(allRows.filter((row) => isUnlistedCity(row.city, row.state))), [allRows]);
   const shades = useMemo(() => shadeStates(byState, metricKey), [byState, metricKey]);
   const shadeRange = shades.max === null ? null : [formatMetric(metricKey, shades.min, money), formatMetric(metricKey, shades.max, money)];
   const stateName = selection.state ? names[selection.state] : null;
@@ -241,7 +241,7 @@ export default function TierWisePage({ brandKey, startDate, endDate }) {
             )}
             {(unlisted.orders > 0 || unlisted.sessions > 0) && (
               <p className="tw-note">
-                Cities on no tier list: {formatCount(unlisted.orders)} orders and {formatCount(unlisted.sessions)} sessions. They are left out when a tier is picked.
+                Cities on no tier list are counted as Tier 3: {formatCount(unlisted.orders)} orders and {formatCount(unlisted.sessions)} sessions.
               </p>
             )}
             {(unmapped.orders > 0 || unmapped.sessions > 0) && (
