@@ -1,0 +1,14 @@
+# Staging override for the optional health-monitor stack. Layered in only when HEALTH_MONITOR is enabled AND
+# COMPOSE_ENV_SUFFIX=staging (see scripts/compose-stack.js). See docker-compose.staging.override.yml.
+
+services:
+  health-monitor-service:
+    image: ${STAGING_IMAGE_PREFIX:-ghcr.io/aryan030204/dashboard}-health-monitor-service:${STAGING_IMAGE_TAG:-staging}
+    container_name: health-monitor-service-staging
+    ports: !override
+      - "4025:4015"
+
+networks:
+  saas-net:
+    name: saas-net-staging
+    driver: bridge

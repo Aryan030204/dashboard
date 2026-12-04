@@ -1,23 +1,99 @@
 name: Deploy Staging to EC2
 
+# Images are built here on GitHub Actions (in parallel, with layer cache) and pushed to GHCR. The EC2 host only pulls
+# them and restarts the staging stack (.github/workflows/deploy-staging.sh); it never builds anything.
+
 on:
   push:
     branches:
       - staging
+  workflow_dispatch:
+
+concurrency:
+  group: staging-ec2-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
 
 jobs:
-  deploy:
+  build:
+    name: Build ${{ matrix.service }}
     runs-on: ubuntu-latest
-
+    strategy:
+      fail-fast: true
+      # Must match STACK_SERVICES in deploy-staging.sh.
+      matrix:
+        include:
+          - { service: api-gateway, context: ./api-gateway, dockerfile: Dockerfile }
+          - { service: auth-service, context: ./api-gateway, dockerfile: Dockerfile.auth }
+          - { service: tenant-router, context: ./tenant-router, dockerfile: Dockerfile }
+          - { service: alerts-service, context: ./alerts-service, dockerfile: Dockerfile }
+          - { service: merchant-requests-service, context: ./merchant-requests-service, dockerfile: Dockerfile }
+          - { service: daily-insights-service, context: ./daily-insights-service, dockerfile: Dockerfile }
+          - { service: analytics-service, context: ./analytics, dockerfile: Dockerfile }
+          - { service: sessions-service, context: ./sessions-service, dockerfile: Dockerfile }
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Image name
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-${{ matrix.service }}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.context }}/${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          push: true
+          tags: |
+            ${{ steps.image.outputs.name }}:staging
+            ${{ steps.image.outputs.name }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=staging-${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=staging-${{ matrix.service }}
+
+  deploy:
+    name: Pull and start on EC2
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Image prefix
+        id: prefix
+        run: echo "value=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
       - name: Deploy to EC2 via SSH
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
+          STAGING_IMAGE_PREFIX: ${{ steps.prefix.outputs.value }}
+          STAGING_IMAGE_TAG: ${{ github.sha }}
+          # Short-lived workflow token (packages: read), used only for this pull.
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_KEY }}
+          command_timeout: 20m
+          envs: DEPLOY_SHA,STAGING_IMAGE_PREFIX,STAGING_IMAGE_TAG,GHCR_USER,GHCR_TOKEN
           script: |
-            cd /home/ubuntu/dashboard-main/dashboard
+            cd /home/ubuntu/datum-deploy/dashboard
             GIT_SSH_COMMAND='ssh -i /home/ubuntu/.ssh/deploy_key -o IdentitiesOnly=yes' git fetch origin
-            GIT_SSH_COMMAND='ssh -i /home/ubuntu/.ssh/deploy_key -o IdentitiesOnly=yes' git reset --hard origin/staging
-            bash .github/workflows/deploy.sh
+            git reset --hard "$DEPLOY_SHA"
+            bash /home/ubuntu/datum-deploy/dashboard/.github/workflows/deploy-main-staging.sh

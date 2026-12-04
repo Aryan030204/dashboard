@@ -1,0 +1,83 @@
+# Staging override, layered in by scripts/compose-stack.js when COMPOSE_ENV_SUFFIX=staging.
+#
+# 1. Identity: docker-compose.yml hardcodes container names, the network name and host ports for the production
+#    stack (the "-main" suffix, saas-net-main, 8081/3006). Staging runs on the same host, so every one of those is
+#    renamed here, otherwise whichever stack deploys last takes over the other's containers, network and ports.
+# 2. Images: staging never builds on the EC2 host. The "Deploy Staging to EC2" workflow builds every image on GitHub
+#    Actions and pushes it to GHCR; the host only pulls and starts them (see .github/workflows/deploy-staging.sh).
+#    STAGING_IMAGE_PREFIX / STAGING_IMAGE_TAG are exported by that script.
+# 3. Isolation: staging shares the production databases and the host's Kafka broker, so it does not join
+#    pipeline-net (alerts-service would otherwise publish intent events into production Kafka), and the queue workers
+#    and Kafka services are left out of the staging service list (STACK_SERVICES in deploy-staging.sh).
+#
+# `!override` / `!reset` are needed because a plain compose merge APPENDS list fields (ports, networks) across files.
+
+services:
+  api-gateway:
+    image: ${STAGING_IMAGE_PREFIX:-ghcr.io/aryan030204/dashboard}-api-gateway:${STAGING_IMAGE_TAG:-staging}
+    container_name: api-gateway-staging
+    ports: !override
+      - "8091:18080"
+
+  auth-service:
+    image: ${STAGING_IMAGE_PREFIX:-ghcr.io/aryan030204/dashboard}-auth-service:${STAGING_IMAGE_TAG:-staging}
+    container_name: auth-service-staging
+
+  tenant-router:
+    image: ${STAGING_IMAGE_PREFIX:-ghcr.io/aryan030204/dashboard}-tenant-router:${STAGING_IMAGE_TAG:-staging}
+    container_name: tenant-router-staging
+
+  alerts-service:
+    image: ${STAGING_IMAGE_PREFIX:-ghcr.io/aryan030204/dashboard}-alerts-service:${STAGING_IMAGE_TAG:-staging}
+    container_name: alerts-service-staging
+    networks: !override
+      - saas-net
+
+  merchant-requests-service:
+    image: ${STAGING_IMAGE_PREFIX:-ghcr.io/aryan030204/dashboard}-merchant-requests-service:${STAGING_IMAGE_TAG:-staging}
+    container_name: merchant-requests-service-staging
+
+  daily-insights-service:
+    image: ${STAGING_IMAGE_PREFIX:-ghcr.io/aryan030204/dashboard}-daily-insights-service:${STAGING_IMAGE_TAG:-staging}
+    container_name: daily-insights-service-staging
+
+  weekly-reports-service:
+    image: ${STAGING_IMAGE_PREFIX:-ghcr.io/aryan030204/dashboard}-weekly-reports-service:${STAGING_IMAGE_TAG:-staging}
+    container_name: weekly-reports-service-staging
+
+  weekly-reports-worker:
+    image: ${STAGING_IMAGE_PREFIX:-ghcr.io/aryan030204/dashboard}-weekly-reports-worker:${STAGING_IMAGE_TAG:-staging}
+    container_name: weekly-reports-worker-staging
+
+  ndd-sla-service:
+    image: ${STAGING_IMAGE_PREFIX:-ghcr.io/aryan030204/dashboard}-ndd-sla-service:${STAGING_IMAGE_TAG:-staging}
+    container_name: ndd-sla-service-staging
+
+  ndd-sla-worker:
+    image: ${STAGING_IMAGE_PREFIX:-ghcr.io/aryan030204/dashboard}-ndd-sla-worker:${STAGING_IMAGE_TAG:-staging}
+    container_name: ndd-sla-worker-staging
+
+  analytics-service:
+    image: ${STAGING_IMAGE_PREFIX:-ghcr.io/aryan030204/dashboard}-analytics-service:${STAGING_IMAGE_TAG:-staging}
+    container_name: analytics-service-staging
+    ports: !override
+      - "3016:3006"
+
+  sessions-service:
+    image: ${STAGING_IMAGE_PREFIX:-ghcr.io/aryan030204/dashboard}-sessions-service:${STAGING_IMAGE_TAG:-staging}
+    container_name: sessions-service-staging
+
+  kafka-service:
+    container_name: kafka-service-staging
+
+  kafka-init:
+    container_name: kafka-init-staging
+
+volumes:
+  kafka-data:
+    name: kafka-data-staging
+
+networks:
+  saas-net:
+    name: saas-net-staging
+    driver: bridge

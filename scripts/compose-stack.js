@@ -91,7 +91,14 @@ function findComposeCommand(args) {
   return null;
 }
 
+// STACK_SERVICES (comma separated) narrows the stack, e.g. staging runs without the shared-host Kafka broker and the
+// queue workers so it cannot compete with production for the same jobs.
 function buildServiceList(healthMonitorEnabled) {
+  const explicit = String(process.env.STACK_SERVICES || "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter(Boolean);
+  if (explicit.length) return explicit;
   return healthMonitorEnabled
     ? ["health-monitor-service", ...BASE_SERVICES]
     : [...BASE_SERVICES];
@@ -107,9 +114,19 @@ function injectComposeFiles(args, healthMonitorEnabled) {
 
   if (hasExplicitComposeFile) return [...args];
 
+  // COMPOSE_ENV_SUFFIX layers an environment-specific override on top of the base files
+  // (COMPOSE_ENV_SUFFIX=staging -> docker-compose.staging.override.yml). That is how staging gets its own container
+  // names, network, host ports and prebuilt GHCR images so it never collides with the production stack on this host.
+  const envSuffix = String(process.env.COMPOSE_ENV_SUFFIX || "").trim();
+  const addOverride = (file) => {
+    if (envSuffix && fs.existsSync(path.join(ROOT_DIR, file))) files.push("-f", file);
+  };
+
   const files = ["-f", BASE_COMPOSE_FILE];
+  addOverride(`docker-compose.${envSuffix}.override.yml`);
   if (healthMonitorEnabled) {
     files.push("-f", HEALTH_MONITOR_COMPOSE_FILE);
+    addOverride(`docker-compose.${envSuffix}.health-monitor.override.yml`);
   }
   return [...files, ...args];
 }
@@ -118,7 +135,7 @@ const envFile = parseDotEnv(ENV_PATH);
 const healthMonitorEnabled = isEnabled(envFile.HEALTH_MONITOR, true);
 const rawArgs = process.argv.slice(2);
 const composeCommand = findComposeCommand(rawArgs);
-const serviceScopedCommands = new Set(["build", "up", "start", "restart", "stop", "rm"]);
+const serviceScopedCommands = new Set(["build", "pull", "up", "start", "restart", "stop", "rm"]);
 
 const finalArgs = injectComposeFiles(rawArgs, healthMonitorEnabled);
 // BUILD_SEQUENTIAL=1 (the production deploy): one image at a time instead of all in parallel.
@@ -128,7 +145,7 @@ if (composeCommand && serviceScopedCommands.has(composeCommand) && !sequential) 
 }
 
 console.log(
-  `[compose-stack] HEALTH_MONITOR=${healthMonitorEnabled ? "true" : "false"}${composeCommand && serviceScopedCommands.has(composeCommand) ? ` | services=${buildServiceList(healthMonitorEnabled).join(",")}` : ""}`,
+  `[compose-stack] env=${process.env.COMPOSE_ENV_SUFFIX || "production"} HEALTH_MONITOR=${healthMonitorEnabled ? "true" : "false"}${composeCommand && serviceScopedCommands.has(composeCommand) ? ` | services=${buildServiceList(healthMonitorEnabled).join(",")}` : ""}`,
 );
 
 if (sequential) {
