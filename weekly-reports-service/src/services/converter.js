@@ -48,11 +48,11 @@ function run(cmd, args, { timeoutMs, cwd, env, signal } = {}) {
     child.stdout.on("data", (d) => { stdout += d; if (stdout.length > 20000) stdout = stdout.slice(-20000); });
     child.stderr.on("data", (d) => { stderr += d; if (stderr.length > 20000) stderr = stderr.slice(-20000); });
     child.on("error", (err) => { cleanup(); reject(err); });
-    child.on("close", (code) => {
+    child.on("close", (code, killedBy) => {
       cleanup();
       if (aborted) return reject(abortedError());
       if (timedOut) return reject(Object.assign(new Error(`${cmd} timed out`), { code: "TIMEOUT" }));
-      return resolve({ code, stdout, stderr });
+      return resolve({ code, signal: killedBy, stdout, stderr });
     });
     return undefined;
   });
@@ -93,6 +93,14 @@ async function convertToPageImages({ sourcePath, workDir, config, signal, exec =
     const start = Date.now();
     return () => Math.max(1000, config.convertTimeoutMs - (Date.now() - start));
   })();
+
+  // Killed from outside (for example by the kernel when memory runs out), not a verdict on the file. A shell wrapper
+  // such as soffice reports a killed child as 128 + the signal number.
+  const assertNotKilled = (result) => {
+    if (result.signal || result.code === null || result.code === 137 || result.code === 143) {
+      throw httpError(500, "CONVERTER_KILLED", "The conversion was interrupted.");
+    }
+  };
 
   const isPdf = path.extname(sourcePath).toLowerCase() === ".pdf";
   const profileDir = path.join(workDir, "lo-profile");
@@ -141,6 +149,7 @@ async function convertToPageImages({ sourcePath, workDir, config, signal, exec =
         ],
         { timeoutMs: remaining(), cwd: workDir, env: { HOME: workDir }, signal },
       );
+      assertNotKilled(lo);
       if (lo.code !== 0 || !fs.existsSync(pdfPath)) {
         log.error("the presentation was not converted to a PDF", { ...ctx, exit: lo.code, pdfExists: fs.existsSync(pdfPath), expected: path.basename(pdfPath), workDirFiles: safeList(workDir) });
         throw httpError(422, "CONVERSION_FAILED", "The presentation could not be converted.");
@@ -155,6 +164,7 @@ async function convertToPageImages({ sourcePath, workDir, config, signal, exec =
       ["-f", "1", "-l", String(config.maxSlides), pdfPath],
       { timeoutMs: 30000, cwd: workDir, signal },
     );
+    assertNotKilled(info);
     if (isPdf && info.code !== 0) {
       throw httpError(422, "CONVERSION_FAILED", "This PDF could not be read. It may be damaged or password-protected.");
     }
@@ -186,6 +196,7 @@ async function convertToPageImages({ sourcePath, workDir, config, signal, exec =
       ["-scale-to-x", String(config.slideWidth), "-scale-to-y", "-1", "-png", pdfPath, prefix],
       { timeoutMs: remaining(), cwd: workDir, signal },
     );
+    assertNotKilled(ppm);
     if (ppm.code !== 0) throw httpError(422, "CONVERSION_FAILED", "The slides could not be rendered.");
 
     const images = fs

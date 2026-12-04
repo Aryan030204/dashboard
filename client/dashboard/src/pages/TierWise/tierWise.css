@@ -1,0 +1,51 @@
+.tw-page { display: flex; flex-direction: column; gap: 20px; padding-bottom: 24px; }
+.tw-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.tw-select { width: 260px; }
+
+.tw-map { position: relative; width: 100%; max-width: 600px; margin: 0 auto; }
+.tw-map svg { display: block; width: 100%; height: auto; }
+/* the fill is set on the group, from the picked KPI's colour ramp */
+.tw-state path, .tw-state circle { stroke: var(--dz-muted); stroke-width: 0.6; cursor: pointer; }
+.tw-state.is-empty { fill: var(--dz-line); }
+.tw-state:hover path, .tw-state:hover circle { stroke: var(--dz-text); stroke-width: 1.4; }
+.tw-outline { fill: none; stroke: var(--dz-text); stroke-width: 2.6; stroke-linejoin: round; pointer-events: none; }
+.tw-state path:focus { outline: none; }
+.tw-state path:focus-visible { stroke: var(--dz-text); stroke-width: 2; }
+.tw-city { fill: var(--dz-panel); stroke: var(--dz-text); stroke-width: 2.5; cursor: pointer; }
+.tw-city:focus { outline: none; }
+.tw-city:focus-visible { stroke: var(--dz-accent); stroke-width: 4; }
+
+.tw-tip { position: absolute; z-index: 2; min-width: 170px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--dz-line-2); background: var(--dz-panel); color: var(--dz-text); box-shadow: var(--dz-shadow); font-size: 12px; pointer-events: none; }
+.tw-tip strong { display: block; margin-bottom: 4px; }
+.tw-tip div { display: flex; justify-content: space-between; gap: 14px; font-variant-numeric: tabular-nums; }
+.tw-tip span { color: var(--dz-muted); }
+.tw-tip section { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--dz-line-2); }
+.tw-tip em { display: block; margin-bottom: 2px; font-style: normal; color: var(--dz-muted); }
+
+.tw-kpis .dz-mc.is-sel::after { background: var(--tw-metric); }
+.tw-swatch { display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; vertical-align: middle; }
+.tw-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-bottom: 10px; font-size: 12px; color: var(--dz-muted); font-variant-numeric: tabular-nums; }
+.tw-legend i { width: 160px; height: 10px; border-radius: 5px; }
+.tw-legend b { width: 10px; height: 10px; margin-left: 10px; border-radius: 3px; background: var(--dz-line); border: 1px solid var(--dz-line-2); }
+
+.tw-note { margin: 10px 0 0; font-size: 12px; color: var(--dz-muted); text-align: center; }
+
+/* five cards in three or two columns: the last one fills its row */
+@media (max-width: 1100px) {
+  .tw-kpis .dz-mc:last-child { grid-column: span 2; }
+}
+
+@media (max-width: 900px) {
+  .tw-select { width: 100%; }
+  .tw-kpis .dz-mg { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.tw-extra { display: inline-flex; align-items: center; gap: 8px; }
+.tw-toggle { display: inline-flex; align-items: center; padding: 2px; border-radius: 999px; border: 1px solid var(--dz-line-2); background: var(--dz-sunk); }
+.tw-toggle-opt { padding: 1px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; line-height: 1.5; color: var(--dz-muted); cursor: pointer; }
+.tw-toggle-opt.is-on { background: #f59e0b; color: #fff; }
+.tw-toggle-opt:focus-visible { outline: 2px solid var(--dz-accent); outline-offset: 1px; }
+
+.tw-table-state { width: 220px; }
+.tw-pagesize { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; font-size: 12px; color: var(--dz-muted); }
+.tw-pagesize select { background: var(--dz-panel); color: var(--dz-text); border: 1px solid var(--dz-line-2); border-radius: 6px; padding: 2px 4px; font-size: 12px; }

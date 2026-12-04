@@ -1,6 +1,6 @@
 // Intent message contract (schema_version 1): the interface between alerts-service
 // (producer) and the Intent Worker (consumer). Pure functions only; nothing here
-// is wired into /track yet.
+// is wired into /custom-events yet.
 //
 // Field names match the Mongo documents the production pipeline reads
 // (intent_sessions.events, click_events, session_history), so the worker can

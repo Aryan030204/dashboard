@@ -12,6 +12,7 @@ import {
   resolveGranularity,
   shiftDay,
   suggestGranularity,
+  toChartData,
 } from "./oosTrend.js";
 
 test("date arithmetic works on plain days, across months and years", () => {
@@ -119,4 +120,19 @@ test("the current selection maps to a listed option, or to a stand-in when it is
   assert.deepEqual([standIn.key, standIn.kind, standIn.label, standIn.count], [selectionKey("999"), "product", "Table pick", 0]);
   assert.equal(optionText(standIn), "Table pick");
   assert.equal(optionForSelection(null, options), null);
+});
+
+test("chart rows point restocks downwards and label every column of a short range", () => {
+  const rows = toChartData([
+    { oos_count: 34, new_oos: 1, restocked: 2 },
+    { oos_count: 34, new_oos: 0, restocked: 0 },
+    { oos_count: null, new_oos: 0, restocked: 0 },
+  ]);
+  assert.deepEqual(rows.map((r) => [r.back_down, r.total_label]), [[-2, "34"], [0, "34"], [0, ""]]);
+});
+
+test("a long range labels the first, the changes and the last known column", () => {
+  const counts = [5, 5, 5, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, null];
+  const labels = toChartData(counts.map((oos_count) => ({ oos_count, restocked: 0 }))).map((r) => r.total_label);
+  assert.deepEqual(labels.flatMap((label, i) => (label ? [[i, label]] : [])), [[0, "5"], [3, "7"], [19, "7"]]);
 });

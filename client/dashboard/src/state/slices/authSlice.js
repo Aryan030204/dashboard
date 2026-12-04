@@ -1,5 +1,6 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import { login, logout, me, getClientSettings } from '../../lib/api.js';
+import { normalizeClientSettings } from '../../lib/clientWarning.js';
 
 function normalizeUser(user) {
   if (!user) return null;
@@ -41,7 +42,7 @@ export const fetchClientSettings = createAsyncThunk('auth/fetchClientSettings', 
   // Keep the last-known value on a transient fetch error instead of
   // flipping the banner off every time a single poll fails.
   if (r.error) return rejectWithValue(null);
-  return { dashboardBannerEnabled: !!r.dashboardBannerEnabled };
+  return { dashboardBannerEnabled: r.dashboardBannerEnabled, bannerMessage: r.bannerMessage, bannerBrands: r.bannerBrands };
 });
 
 const initialState = {
@@ -53,7 +54,7 @@ const initialState = {
   loginError: null,
   logoutStatus: 'idle',
   maintenanceMode: false,
-  dashboardBannerEnabled: false,
+  clientSettings: normalizeClientSettings(null),
 };
 
 const authSlice = createSlice({
@@ -126,7 +127,7 @@ const authSlice = createSlice({
         state.user = null;
       })
       .addCase(fetchClientSettings.fulfilled, (state, action) => {
-        state.dashboardBannerEnabled = !!action.payload?.dashboardBannerEnabled;
+        state.clientSettings = normalizeClientSettings(action.payload);
       });
   },
 });

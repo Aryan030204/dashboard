@@ -318,11 +318,10 @@ app.post("/inventory", requirePipelineKey, async (req, res) => {
   }
 });
 
-// ---- Intent events: /track -> Kafka -------------------------------------------
-// Only payloads with an event_name take this path (see controllers/trackIntent.js).
-// RS and CI payloads fall through to the existing handler below, unchanged.
-const { createIntentTrack } = require("./controllers/trackIntent");
-const { createLegacyTrack } = require("./controllers/trackLegacy");
+// ---- Event endpoints: /custom-events -> Kafka, /track -> Mongo -----------------
+// Web-pixel intent events go to POST /custom-events (Kafka); the legacy CI / RS events stay on POST /track (Mongo).
+// See routes/trackRoutes.js.
+const { mountTrackRoutes } = require("./routes/trackRoutes");
 const { createKafkaPublisher } = require("./services/intent/kafkaProducer");
 const { createBrandAllowlist } = require("./services/intent/brandAllowlist");
 
@@ -335,14 +334,7 @@ try {
   logger.error(`[alerts-service] intent brand allow-list invalid: ${err.message}`);
 }
 const kafkaPublisher = createKafkaPublisher({ logger });
-const intentTrack = createIntentTrack({
-  publisher: kafkaPublisher,
-  brandAllowlist: intentBrandAllowlist,
-  logger,
-});
-
-// Kafka events are handled above; everything else takes the legacy Mongo handler.
-app.post("/track", intentTrack, createLegacyTrack({ Session, logger }));
+mountTrackRoutes(app, { publisher: kafkaPublisher, brandAllowlist: intentBrandAllowlist, Session, logger });
 
 // Fully public — no auth, no gateway trust headers, no nginx-level gating.
 // Returns a count of session events matching { event, shop } from either the
@@ -762,43 +754,6 @@ app.get("/push/notifications", async (req, res) => {
   }
 });
 
-// Fetch the full stored document for a single alert/notification so the UI can
-// show every field that lives in Mongo, not just the summary used in the list.
-app.get("/push/notifications/:id", async (req, res) => {
-  try {
-    const { id } = req.params;
-
-    const idCandidates = [id];
-    if (mongoose.Types.ObjectId.isValid(id)) {
-      idCandidates.push(new mongoose.Types.ObjectId(id));
-    }
-    const query = { _id: { $in: idCandidates } };
-
-    const sources = [
-      { collection: "pushnotifications", source: "pushnotifications" },
-      { collection: "item_qty_push", source: "item_qty_push" },
-      {
-        collection: "inventory_notifications",
-        source: "inventory_notifications",
-      },
-    ];
-
-    for (const { collection, source } of sources) {
-      const doc = await mongoose.connection
-        .collection(collection)
-        .findOne(query);
-      if (doc) {
-        return res.json({ notification: doc, source });
-      }
-    }
-
-    res.status(404).json({ error: "Notification not found" });
-  } catch (err) {
-    logger.error("Error fetching notification detail:", err);
-    res.status(500).json({ error: "Failed to fetch notification" });
-  }
-});
-
 app.put("/push/notifications/read", async (req, res) => {
   try {
     const { message_ids } = req.body;
@@ -844,7 +799,7 @@ async function start() {
       captureError(err, null, { type: "mongo_connection" });
     });
     logger.info("[alerts-service] Mongo connected");
-    kafkaPublisher.start(); // non-blocking; /track answers 503 until Kafka connects
+    kafkaPublisher.start(); // non-blocking; /custom-events answers 503 until Kafka connects
     const port = Number(process.env.PORT || 5005);
     app.listen(port, () => {
       logger.info(`[alerts-service] listening on :${port}`);

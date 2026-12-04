@@ -39,10 +39,22 @@ const LCP_BUCKETS = [
 
 const MISSING_TABLE_CODES = new Set(["ER_NO_SUCH_TABLE", "ER_BAD_DB_ERROR"]);
 const MAX_CAMPAIGNS = 1000;
+// Campaign ROAS sparklines are bucketed down to at most this many points.
+const TREND_POINTS = 14;
+const DEFAULT_GST_PCT = 18;
+
+function errorCode(error) {
+  return error?.code || error?.original?.code || error?.parent?.code;
+}
 
 function isMissingTableError(error) {
-  const code = error?.code || error?.original?.code || error?.parent?.code;
-  return MISSING_TABLE_CODES.has(code);
+  return MISSING_TABLE_CODES.has(errorCode(error));
+}
+
+// A brand DB that hasn't run pipeline migration 011 has ads_product_daily
+// without the per-product Shopify sales columns.
+function isMissingColumnError(error) {
+  return errorCode(error) === "ER_BAD_FIELD_ERROR";
 }
 
 function badRequest(message) {
@@ -180,12 +192,80 @@ async function fetchChannelTotals(conn, start, end) {
   );
 }
 
+// --- Margin (P&L cost settings) ---------------------------------------------
+
+// Profit and break-even ROAS come from the brand's P&L cost settings:
+//   total_config.costs.cogs   percentage of net sales (ex GST), the way the
+//                             P&L worker applies it
+//   product_config.<id>.cogs  flat cost per unit for one product
+// Ad-driven sales are GST-inclusive order values, so GST comes out before
+// the percentage is applied. Without either, profit figures are null.
+function marginFrom({ cogs, gstPct, productCogs } = {}) {
+  const gstValue = Number(gstPct);
+  const gst = (gstPct === null || gstPct === undefined || !Number.isFinite(gstValue) ? DEFAULT_GST_PCT : gstValue) / 100;
+  const pctValue = Number(cogs?.value);
+  const pct = cogs && (cogs.valueType || cogs.value_type) === "percentage" && Number.isFinite(pctValue) ? pctValue / 100 : null;
+  const unitCogs = new Map();
+  for (const [id, entry] of Object.entries(productCogs || {})) {
+    const value = Number(entry?.cogs);
+    if (Number.isFinite(value) && value > 0) unitCogs.set(String(id), value);
+  }
+  return { costShare: pct === null ? null : pct / (1 + gst), cogsPct: pct === null ? null : round(pct * 100), unitCogs };
+}
+
+// Product cost for `units` sold for `sales`: the product's own unit cost
+// when it has one, else the brand COGS share, else unknown (null).
+function productCost(margin, productId, units, sales) {
+  const unit = margin.unitCogs.get(String(productId));
+  if (unit !== undefined && units !== null && units !== undefined) return unit * num(units);
+  if (margin.costShare !== null) return num(sales) * margin.costShare;
+  return null;
+}
+
+function marginSummary(margin, blended = null) {
+  let grossMargin = null;
+  let source = null;
+  if (margin.costShare !== null) {
+    grossMargin = 1 - margin.costShare;
+    source = "cogs_pct";
+  } else if (blended && blended.sales > 0) {
+    grossMargin = 1 - blended.cost / blended.sales;
+    source = "product_cogs";
+  }
+  return {
+    source,
+    cogsPct: margin.cogsPct,
+    grossMargin: grossMargin === null ? null : round(grossMargin, 4),
+    breakEvenRoas: grossMargin && grossMargin > 0 ? round(1 / grossMargin) : null,
+  };
+}
+
 // --- Overview ---------------------------------------------------------------
 
-async function getOverview({ conn, start, end }) {
+function selectedChannels(ch) {
+  return ch ? [ch] : CHANNELS;
+}
+
+function emptyDay(date) {
+  return {
+    date,
+    spend: 0,
+    metaSpend: 0,
+    googleSpend: 0,
+    platformValue: 0,
+    utmSales: 0,
+    orders: 0,
+    clicks: 0,
+    impressions: 0,
+  };
+}
+
+async function getOverview({ conn, start, end, channel, margin: marginInput }) {
   assertRange(start, end);
+  const ch = normalizeChannel(channel);
   const [prevStart, prevEnd] = previousRange(start, end);
-  if (!conn) return { setup: false, start, end, previousStart: prevStart, previousEnd: prevEnd };
+  const base = { start, end, previousStart: prevStart, previousEnd: prevEnd, channel: ch || "all" };
+  if (!conn) return { setup: false, ...base };
 
   const result = await orMissing(async () => {
     const [current, previous, trend, coverage] = await Promise.all([
@@ -196,7 +276,10 @@ async function getOverview({ conn, start, end }) {
         `SELECT DATE_FORMAT(date, '%Y-%m-%d') AS date, channel,
                 COALESCE(SUM(spend), 0) AS spend,
                 COALESCE(SUM(platform_purchase_value), 0) AS platform_purchase_value,
-                COALESCE(SUM(utm_sales), 0) AS utm_sales
+                COALESCE(SUM(utm_sales), 0) AS utm_sales,
+                COALESCE(SUM(utm_orders), 0) AS utm_orders,
+                COALESCE(SUM(clicks), 0) AS clicks,
+                COALESCE(SUM(impressions), 0) AS impressions
          FROM \`${CAMPAIGN_TABLE}\`
          WHERE date >= ? AND date <= ?
          GROUP BY date, channel
@@ -213,37 +296,46 @@ async function getOverview({ conn, start, end }) {
     return { current, previous, trend, coverage: coverage?.[0] || {} };
   }, null);
 
-  if (!result) return { setup: false, start, end, previousStart: prevStart, previousEnd: prevEnd };
+  if (!result) return { setup: false, ...base };
 
-  const channelRow = (rows, channel) => rows.find((row) => row.channel === channel) || sumRows([]);
+  const wanted = selectedChannels(ch);
+  const channelRow = (rows, name) => rows.find((row) => row.channel === name) || sumRows([]);
   const channels = {};
-  for (const channel of CHANNELS) {
-    const cur = shapeMetrics(channelRow(result.current, channel));
-    const prev = shapeMetrics(channelRow(result.previous, channel));
-    channels[channel] = {
+  for (const name of CHANNELS) {
+    const cur = shapeMetrics(channelRow(result.current, name));
+    const prev = shapeMetrics(channelRow(result.previous, name));
+    channels[name] = {
       ...cur,
-      hasData: result.current.some((row) => row.channel === channel),
+      hasData: result.current.some((row) => row.channel === name),
       change: { spend: pctChange(cur.spend, prev.spend), roas: pctChange(cur.roas, prev.roas) },
     };
   }
-  const total = shapeMetrics(sumRows(result.current));
-  const prevTotal = shapeMetrics(sumRows(result.previous));
+  const inScope = (rows) => rows.filter((row) => wanted.includes(row.channel));
+  const total = shapeMetrics(sumRows(inScope(result.current)));
+  const prevTotal = shapeMetrics(sumRows(inScope(result.previous)));
 
   const trendByDate = new Map();
-  for (const row of result.trend) {
-    const entry = trendByDate.get(row.date) || { date: row.date, metaSpend: 0, googleSpend: 0, platformValue: 0, utmSales: 0 };
-    entry[`${row.channel}Spend`] = round(num(row.spend));
+  for (const row of inScope(result.trend)) {
+    const entry = trendByDate.get(row.date) || emptyDay(row.date);
+    entry[`${row.channel}Spend`] = round(entry[`${row.channel}Spend`] + num(row.spend));
+    entry.spend = round(entry.spend + num(row.spend));
     entry.platformValue = round(entry.platformValue + num(row.platform_purchase_value));
     entry.utmSales = round(entry.utmSales + num(row.utm_sales));
+    entry.orders += num(row.utm_orders);
+    entry.clicks += num(row.clicks);
+    entry.impressions += num(row.impressions);
     trendByDate.set(row.date, entry);
+  }
+
+  const margin = marginFrom(marginInput);
+  let blended = null;
+  if (margin.costShare === null && margin.unitCogs.size > 0) {
+    blended = await blendedProductCost(conn, start, end, ch, margin);
   }
 
   return {
     setup: true,
-    start,
-    end,
-    previousStart: prevStart,
-    previousEnd: prevEnd,
+    ...base,
     total: {
       ...total,
       change: {
@@ -253,25 +345,91 @@ async function getOverview({ conn, start, end }) {
         lpvRate: pctChange(total.lpvRate, prevTotal.lpvRate),
       },
     },
+    previousTotal: prevTotal,
     channels,
     trend: [...trendByDate.values()],
+    margin: marginSummary(margin, blended),
     coverage: {
-      daysInRange: Math.max(0, ...result.current.map((row) => num(row.day_count))),
+      daysInRange: Math.max(0, ...inScope(result.current).map((row) => num(row.day_count))),
       syncedDays: num(result.coverage.days),
       lastSyncedDate: result.coverage.last_date || null,
     },
   };
 }
 
+// Cost and sales over the products that have their own unit cost, for a
+// brand whose COGS is set per product rather than as a percentage.
+async function blendedProductCost(conn, start, end, ch, margin) {
+  let metrics;
+  try {
+    metrics = await loadProductMetrics(conn, start, end, ch);
+  } catch (error) {
+    if (isMissingTableError(error)) return null;
+    throw error;
+  }
+  if (!metrics.hasUnits) return null;
+  let cost = 0;
+  let sales = 0;
+  for (const entry of metrics.products.values()) {
+    if (!margin.unitCogs.has(entry.productId) || !entry.sales) continue;
+    cost += productCost(margin, entry.productId, entry.units, entry.sales);
+    sales += entry.sales;
+  }
+  return { cost, sales };
+}
+
 // --- Campaigns --------------------------------------------------------------
+
+function daysBetween(start, end) {
+  return Math.round((parseDateUTC(end) - parseDateUTC(start)) / 86400000) + 1;
+}
+
+// Daily campaign rows -> { "<channel>:<id>": [{ spend, utmSales, platformValue }] }
+// bucketed so a sparkline never has more than TREND_POINTS points. Buckets
+// run backwards from `end` so the last point is always the latest days.
+function bucketCampaignTrends(rows, start, end) {
+  const days = daysBetween(start, end);
+  const size = Math.max(1, Math.ceil(days / TREND_POINTS));
+  const buckets = Math.ceil(days / size);
+  const endTime = parseDateUTC(end).getTime();
+  const out = new Map();
+  for (const row of rows) {
+    if (!row.date) continue;
+    const back = Math.round((endTime - parseDateUTC(row.date).getTime()) / 86400000);
+    if (back < 0 || back >= days) continue;
+    const index = buckets - 1 - Math.floor(back / size);
+    const key = `${row.channel}:${row.campaign_id}`;
+    if (!out.has(key)) {
+      out.set(
+        key,
+        Array.from({ length: buckets }, () => ({ spend: 0, utmSales: 0, platformValue: 0 })),
+      );
+    }
+    const point = out.get(key)[index];
+    point.spend += num(row.spend);
+    point.utmSales += num(row.utm_sales);
+    point.platformValue += num(row.platform_purchase_value);
+  }
+  for (const points of out.values()) {
+    for (const point of points) {
+      point.spend = round(point.spend);
+      point.utmSales = round(point.utmSales);
+      point.platformValue = round(point.platformValue);
+    }
+  }
+  return out;
+}
 
 async function getCampaigns({ conn, start, end, channel, rules = [] }) {
   assertRange(start, end);
   const ch = normalizeChannel(channel);
   if (!conn) return { setup: false, campaigns: [] };
+  const [prevStart, prevEnd] = previousRange(start, end);
+  const filter = ch ? "AND channel = ?" : "";
+  const args = (a, b) => (ch ? [a, b, ch] : [a, b]);
 
-  const rows = await orMissing(
-    () =>
+  const result = await orMissing(async () => {
+    const [rows, previous, daily] = await Promise.all([
       select(
         conn,
         `SELECT channel, campaign_id,
@@ -280,30 +438,75 @@ async function getCampaigns({ conn, start, end, channel, rules = [] }) {
                 MAX(campaign_type) AS campaign_type,
                 MAX(currency) AS currency,
                 COUNT(DISTINCT CASE WHEN spend > 0 THEN date END) AS active_days,
+                DATE_FORMAT(MIN(CASE WHEN spend > 0 THEN date END), '%Y-%m-%d') AS first_spend_date,
+                DATE_FORMAT(MAX(CASE WHEN spend > 0 THEN date END), '%Y-%m-%d') AS last_spend_date,
                 ${METRIC_SUMS}
          FROM \`${CAMPAIGN_TABLE}\`
-         WHERE date >= ? AND date <= ? ${ch ? "AND channel = ?" : ""}
+         WHERE date >= ? AND date <= ? ${filter}
          GROUP BY channel, campaign_id
          ORDER BY spend DESC
          LIMIT ${MAX_CAMPAIGNS}`,
-        ch ? [start, end, ch] : [start, end],
+        args(start, end),
       ),
-    null,
-  );
-  if (!rows) return { setup: false, campaigns: [] };
+      select(
+        conn,
+        `SELECT channel, campaign_id,
+                COALESCE(SUM(spend), 0) AS spend,
+                COALESCE(SUM(utm_sales), 0) AS utm_sales,
+                COALESCE(SUM(utm_orders), 0) AS utm_orders,
+                COALESCE(SUM(platform_purchase_value), 0) AS platform_purchase_value
+         FROM \`${CAMPAIGN_TABLE}\`
+         WHERE date >= ? AND date <= ? ${filter}
+         GROUP BY channel, campaign_id`,
+        args(prevStart, prevEnd),
+      ),
+      select(
+        conn,
+        `SELECT channel, campaign_id, DATE_FORMAT(date, '%Y-%m-%d') AS date,
+                COALESCE(SUM(spend), 0) AS spend,
+                COALESCE(SUM(utm_sales), 0) AS utm_sales,
+                COALESCE(SUM(platform_purchase_value), 0) AS platform_purchase_value
+         FROM \`${CAMPAIGN_TABLE}\`
+         WHERE date >= ? AND date <= ? ${filter}
+         GROUP BY channel, campaign_id, date`,
+        args(start, end),
+      ),
+    ]);
+    return { rows, previous, daily };
+  }, null);
+  if (!result) return { setup: false, campaigns: [] };
 
-  const campaigns = rows.map((row) => ({
-    channel: row.channel,
-    campaignId: row.campaign_id,
-    campaignName: row.campaign_name || row.campaign_id,
-    status: row.campaign_status || null,
-    type: row.campaign_type || null,
-    currency: row.currency || null,
-    activeDays: num(row.active_days),
-    ...shapeMetrics(row),
-    alerts: breachesFor(rules, row),
-  }));
-  return { setup: true, start, end, channel: ch || "all", campaigns };
+  const prevByKey = new Map(result.previous.map((row) => [`${row.channel}:${row.campaign_id}`, row]));
+  const trends = bucketCampaignTrends(result.daily, start, end);
+
+  const campaigns = result.rows.map((row) => {
+    const key = `${row.channel}:${row.campaign_id}`;
+    const prev = prevByKey.get(key);
+    const prevSpend = prev ? num(prev.spend) : 0;
+    return {
+      channel: row.channel,
+      campaignId: row.campaign_id,
+      campaignName: row.campaign_name || row.campaign_id,
+      status: row.campaign_status || null,
+      type: row.campaign_type || null,
+      currency: row.currency || null,
+      activeDays: num(row.active_days),
+      firstSpendDate: row.first_spend_date || null,
+      lastSpendDate: row.last_spend_date || null,
+      ...shapeMetrics(row),
+      previous: {
+        spend: round(prevSpend),
+        utmSales: prev ? round(num(prev.utm_sales)) : 0,
+        utmOrders: prev ? num(prev.utm_orders) : 0,
+        platformPurchaseValue: prev ? round(num(prev.platform_purchase_value)) : 0,
+        roas: prevSpend > 0 ? round(num(prev.platform_purchase_value) / prevSpend) : null,
+        shopifyRoas: prevSpend > 0 ? round(num(prev.utm_sales) / prevSpend) : null,
+      },
+      trend: trends.get(key) || [],
+      alerts: breachesFor(rules, row),
+    };
+  });
+  return { setup: true, start, end, previousStart: prevStart, previousEnd: prevEnd, channel: ch || "all", campaigns };
 }
 
 async function getCampaignAds({ conn, start, end, channel, campaignId }) {
@@ -343,6 +546,8 @@ async function getCampaignAds({ conn, start, end, channel, campaignId }) {
 
 // --- Products ---------------------------------------------------------------
 
+const CATALOG_TABLE = "ads_product_catalog";
+
 async function fetchProductTitles(conn) {
   return orMissing(
     () =>
@@ -356,9 +561,27 @@ async function fetchProductTitles(conn) {
   );
 }
 
+// Title, image and type per product, from the catalog the pipeline keeps
+// (Meta catalog image when the token can read the catalog, else Shopify's).
+async function fetchCatalog(conn, productIds) {
+  const ids = productIds.filter((id) => id && id !== String(UNATTRIBUTED_PRODUCT_ID));
+  if (!ids.length) return [];
+  return orMissing(
+    () =>
+      select(
+        conn,
+        `SELECT product_id, title, handle, product_type, image_url, image_source, price, product_url
+         FROM \`${CATALOG_TABLE}\`
+         WHERE product_id IN (?)`,
+        [ids],
+      ),
+    [],
+  );
+}
+
 // Product revenue each channel's traffic brought, from the pipeline's
-// product_utm_daily (utm_source x product). This is "what did Meta/Google
-// visitors buy", which pairs with the spend that channel put on that product.
+// product_utm_daily (utm_source x product). Only used for brands whose
+// ads_product_daily doesn't carry the per-product sales columns yet.
 async function fetchProductRevenue(conn, start, end) {
   const sources = [...CHANNEL_UTM_SOURCES.meta, ...CHANNEL_UTM_SOURCES.google];
   const placeholders = sources.map(() => "?").join(", ");
@@ -390,80 +613,191 @@ async function fetchProductRevenue(conn, start, end) {
 }
 
 function ratio(numerator, denominator) {
-  return denominator > 0 ? round(numerator / denominator) : null;
+  return denominator > 0 && numerator !== null && numerator !== undefined ? round(numerator / denominator) : null;
 }
 
-async function getProducts({ conn, start, end }) {
-  assertRange(start, end);
-  if (!conn) return { setup: false, products: [] };
+const PRODUCT_SPEND_SUMS = `
+  COALESCE(SUM(spend), 0) AS spend,
+  COALESCE(SUM(clicks), 0) AS clicks,
+  COALESCE(SUM(impressions), 0) AS impressions,
+  COALESCE(SUM(platform_purchase_value), 0) AS platform_purchase_value`;
 
-  const spendRows = await orMissing(
-    () =>
-      select(
-        conn,
-        `SELECT product_id, channel,
-                COALESCE(SUM(spend), 0) AS spend,
-                COALESCE(SUM(clicks), 0) AS clicks,
-                COALESCE(SUM(platform_purchase_value), 0) AS platform_purchase_value
-         FROM \`${PRODUCT_TABLE}\`
-         WHERE date >= ? AND date <= ?
-         GROUP BY product_id, channel`,
-        [start, end],
-      ),
+// Raw SUMs (no COALESCE): all-NULL means the worker that wrote these days
+// predates the sales columns, so the caller falls back to product_utm_daily.
+const PRODUCT_SALES_SUMS = `
+  SUM(utm_orders)        AS utm_orders,
+  SUM(utm_units)         AS utm_units,
+  SUM(utm_sales)         AS utm_sales,
+  SUM(utm_customers)     AS utm_customers,
+  SUM(utm_new_customers) AS utm_new_customers`;
+
+async function fetchProductRows(conn, start, end, ch) {
+  const tail = `FROM \`${PRODUCT_TABLE}\`
+     WHERE date >= ? AND date <= ? ${ch ? "AND channel = ?" : ""}
+     GROUP BY product_id, channel`;
+  const args = ch ? [start, end, ch] : [start, end];
+  try {
+    const rows = await select(conn, `SELECT product_id, channel, ${PRODUCT_SPEND_SUMS}, ${PRODUCT_SALES_SUMS} ${tail}`, args);
+    return { rows, hasSales: rows.some((row) => row.utm_sales !== null && row.utm_sales !== undefined) };
+  } catch (error) {
+    if (!isMissingColumnError(error)) throw error;
+    return { rows: await select(conn, `SELECT product_id, channel, ${PRODUCT_SPEND_SUMS} ${tail}`, args), hasSales: false };
+  }
+}
+
+function emptyProduct(id) {
+  return {
+    productId: id,
+    metaSpend: 0,
+    googleSpend: 0,
+    platformValue: 0,
+    clicks: 0,
+    impressions: 0,
+    metaSales: 0,
+    googleSales: 0,
+    sales: 0,
+    orders: 0,
+    units: null,
+    customers: null,
+    newCustomers: null,
+  };
+}
+
+// Spend and Shopify sales per product for one range. Sales come from the
+// per-product columns the worker writes (orders whose utm_source is that
+// channel), else from product_utm_daily, which has no units or customers.
+async function loadProductMetrics(conn, start, end, ch) {
+  const { rows, hasSales } = await fetchProductRows(conn, start, end, ch);
+  const products = new Map();
+  const entryFor = (id) => {
+    if (!products.has(id)) products.set(id, emptyProduct(id));
+    return products.get(id);
+  };
+  for (const row of rows) {
+    const entry = entryFor(String(row.product_id));
+    entry[`${row.channel}Spend`] += num(row.spend);
+    entry.platformValue += num(row.platform_purchase_value);
+    entry.clicks += num(row.clicks);
+    entry.impressions += num(row.impressions);
+    if (hasSales) {
+      entry[`${row.channel}Sales`] += num(row.utm_sales);
+      entry.orders += num(row.utm_orders);
+      entry.units = (entry.units || 0) + num(row.utm_units);
+      entry.customers = (entry.customers || 0) + num(row.utm_customers);
+      entry.newCustomers = (entry.newCustomers || 0) + num(row.utm_new_customers);
+    }
+  }
+  if (!hasSales) {
+    for (const rev of await fetchProductRevenue(conn, start, end)) {
+      const id = String(rev.product_id);
+      const meta = !ch || ch === "meta";
+      const google = !ch || ch === "google";
+      const sales = (meta ? num(rev.meta_sales) : 0) + (google ? num(rev.google_sales) : 0);
+      if (!sales && !products.has(id)) continue;
+      const entry = entryFor(id);
+      if (meta) entry.metaSales += num(rev.meta_sales);
+      if (google) entry.googleSales += num(rev.google_sales);
+      entry.orders += (meta ? num(rev.meta_orders) : 0) + (google ? num(rev.google_orders) : 0);
+    }
+  }
+  for (const entry of products.values()) {
+    entry.spend = entry.metaSpend + entry.googleSpend;
+    entry.sales = entry.metaSales + entry.googleSales;
+  }
+  return { products, hasSales, hasUnits: hasSales };
+}
+
+async function getProducts({ conn, start, end, channel, margin: marginInput }) {
+  assertRange(start, end);
+  const ch = normalizeChannel(channel);
+  if (!conn) return { setup: false, products: [] };
+  const [prevStart, prevEnd] = previousRange(start, end);
+
+  const loaded = await orMissing(
+    () => Promise.all([loadProductMetrics(conn, start, end, ch), loadProductMetrics(conn, prevStart, prevEnd, ch)]),
     null,
   );
-  if (!spendRows) return { setup: false, products: [] };
+  if (!loaded) return { setup: false, products: [] };
+  const [current, previous] = loaded;
 
-  const [revenueRows, titleRows] = await Promise.all([fetchProductRevenue(conn, start, end), fetchProductTitles(conn)]);
+  const ids = [...current.products.keys()];
+  const [titleRows, catalogRows] = await Promise.all([fetchProductTitles(conn), fetchCatalog(conn, ids)]);
   const titles = new Map(titleRows.map((row) => [String(row.product_id), row]));
-  const revenue = new Map(revenueRows.map((row) => [String(row.product_id), row]));
+  const catalog = new Map(catalogRows.map((row) => [String(row.product_id), row]));
+  const margin = marginFrom(marginInput);
 
-  const products = new Map();
-  for (const row of spendRows) {
-    const id = String(row.product_id);
-    const entry = products.get(id) || { productId: id, metaSpend: 0, googleSpend: 0, platformValue: 0, clicks: 0 };
-    entry[`${row.channel}Spend`] = round(entry[`${row.channel}Spend`] + num(row.spend));
-    entry.platformValue = round(entry.platformValue + num(row.platform_purchase_value));
-    entry.clicks += num(row.clicks);
-    products.set(id, entry);
-  }
-
-  const rows = [...products.values()].map((entry) => {
-    const unattributed = entry.productId === String(UNATTRIBUTED_PRODUCT_ID);
-    const rev = revenue.get(entry.productId) || {};
-    const metaSales = unattributed ? null : round(num(rev.meta_sales));
-    const googleSales = unattributed ? null : round(num(rev.google_sales));
-    const spend = round(entry.metaSpend + entry.googleSpend);
-    const sales = unattributed ? null : round(metaSales + googleSales);
-    const title = titles.get(entry.productId);
+  const rows = [...current.products.values()].map((entry) => {
+    const id = entry.productId;
+    const unattributed = id === String(UNATTRIBUTED_PRODUCT_ID);
+    const prev = previous.products.get(id);
+    const info = catalog.get(id);
+    const title = titles.get(id);
+    const spend = round(entry.spend);
+    const sales = unattributed ? null : round(entry.sales);
+    const cost = unattributed ? null : productCost(margin, id, entry.units, entry.sales);
+    const grossProfit = cost === null ? null : round(entry.sales - cost);
+    const roas = unattributed ? null : ratio(entry.sales, entry.spend);
+    const prevRoas = prev && !unattributed ? ratio(prev.sales, prev.spend) : null;
     return {
-      ...entry,
+      productId: id,
       unattributed,
-      title: unattributed ? "Not tied to one product" : title?.title || `Product ${entry.productId}`,
-      path: unattributed ? null : title?.path || null,
+      title: unattributed ? "Not tied to one product" : info?.title || title?.title || `Product ${id}`,
+      path: unattributed ? null : title?.path || (info?.handle ? `/products/${info.handle}` : null),
+      imageUrl: unattributed ? null : info?.image_url || null,
+      imageSource: unattributed ? null : info?.image_source || null,
+      productType: unattributed ? null : info?.product_type || null,
+      productUrl: unattributed ? null : info?.product_url || null,
+      metaSpend: round(entry.metaSpend),
+      googleSpend: round(entry.googleSpend),
       spend,
-      metaSales,
-      googleSales,
+      platformValue: round(entry.platformValue),
+      clicks: entry.clicks,
+      metaSales: unattributed ? null : round(entry.metaSales),
+      googleSales: unattributed ? null : round(entry.googleSales),
       sales,
-      orders: unattributed ? null : num(rev.meta_orders) + num(rev.google_orders),
-      metaRoas: unattributed ? null : ratio(metaSales, entry.metaSpend),
-      googleRoas: unattributed ? null : ratio(googleSales, entry.googleSpend),
-      roas: unattributed ? null : ratio(sales, spend),
+      orders: unattributed ? null : entry.orders,
+      units: unattributed ? null : entry.units,
+      customers: unattributed ? null : entry.customers,
+      newCustomers: unattributed ? null : entry.newCustomers,
+      returningCustomers:
+        unattributed || entry.customers === null ? null : Math.max(0, entry.customers - (entry.newCustomers || 0)),
+      metaRoas: unattributed ? null : ratio(entry.metaSales, entry.metaSpend),
+      googleRoas: unattributed ? null : ratio(entry.googleSales, entry.googleSpend),
+      roas,
+      productCost: cost === null ? null : round(cost),
+      grossProfit,
+      netProfit: grossProfit === null ? null : round(grossProfit - entry.spend),
+      previous: prev
+        ? { spend: round(prev.spend), sales: unattributed ? null : round(prev.sales), units: prev.units, roas: prevRoas }
+        : null,
+      change: {
+        roas: pctChange(roas, prevRoas),
+        units: prev && entry.units !== null ? pctChange(entry.units, prev.units) : null,
+        sales: prev && !unattributed ? pctChange(entry.sales, prev.sales) : null,
+      },
     };
   });
-  rows.sort((a, b) => b.spend - a.spend);
+  rows.sort((a, b) => b.spend - a.spend || (b.sales || 0) - (a.sales || 0));
 
   const totalSpend = round(rows.reduce((acc, row) => acc + row.spend, 0));
   const attributedSpend = round(rows.filter((row) => !row.unattributed).reduce((acc, row) => acc + row.spend, 0));
+  const named = rows.filter((row) => !row.unattributed);
   return {
     setup: true,
     start,
     end,
+    previousStart: prevStart,
+    previousEnd: prevEnd,
+    channel: ch || "all",
     products: rows,
+    hasProductSales: current.hasSales,
+    margin: marginSummary(margin),
     totals: {
       spend: totalSpend,
       attributedSpend,
       attributedShare: totalSpend > 0 ? round((attributedSpend / totalSpend) * 100, 1) : null,
+      withImage: named.filter((row) => row.imageUrl).length,
+      products: named.length,
     },
   };
 }
@@ -597,6 +931,10 @@ async function getLandingPages({ conn, start, end }) {
 }
 
 module.exports = {
+  marginFrom,
+  productCost,
+  marginSummary,
+  bucketCampaignTrends,
   getOverview,
   getCampaigns,
   getCampaignAds,
@@ -607,4 +945,5 @@ module.exports = {
   CAMPAIGN_TABLE,
   AD_TABLE,
   PRODUCT_TABLE,
+  CATALOG_TABLE,
 };

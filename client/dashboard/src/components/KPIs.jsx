@@ -37,6 +37,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { AnimatePresence, motion } from "framer-motion";
 import { GlassChip } from "./ui/GlassChip.jsx";
 import KPIStat from "./KPIStat.jsx";
+import { WebPerformanceCard } from "./WebPerformancePanel.jsx";
 import { useInrCurrency } from "../lib/currency.js";
 import { useDashboardKpiData } from "../features/dashboard/widgetDataHooks.js";
 import {
@@ -112,11 +113,12 @@ function buildPinAccessory(isPinned, onTogglePin) {
           sx={{
             width: 24,
             height: 24,
-            color: isPinned ? "#f5c451" : "rgba(255,255,255,0.46)",
-            bgcolor: "rgba(0,0,0,0.18)",
-            border: "1px solid rgba(255,255,255,0.08)",
+            color: isPinned ? "#f5c451" : "text.secondary",
+            bgcolor: "transparent",
+            border: "1px solid",
+            borderColor: "divider",
             "&:hover": {
-              bgcolor: "rgba(255,255,255,0.08)",
+              bgcolor: "action.hover",
             },
           }}
         >
@@ -272,9 +274,18 @@ function MobileKpiPages({
     return nextPages;
   }, [activeOrder]);
 
+  // Phone grid placement (view only; the saved KPI order is not touched):
+  // Cancellation + Checkout complete page 1 as a 4th row, RTO sits on page 2.
+  const extraCard = (id) => footerCards.find((card) => card.id === id);
+  const extrasByPage = [
+    [extraCard("returns"), extraCard("checkout")].filter(Boolean),
+    [extraCard("rto")].filter(Boolean),
+  ];
+  const pageCount = Math.max(pages.length, extrasByPage[1].length ? 2 : 1);
+
   useEffect(() => {
-    setPageIndex((current) => Math.min(current, Math.max(pages.length - 1, 0)));
-  }, [pages.length]);
+    setPageIndex((current) => Math.min(current, Math.max(pageCount - 1, 0)));
+  }, [pageCount]);
 
   useEffect(() => {
     setEditingOrder(derivedOrder);
@@ -321,7 +332,7 @@ function MobileKpiPages({
   };
 
   const handlePageChange = (nextIndex) => {
-    if (nextIndex < 0 || nextIndex >= pages.length || nextIndex === pageIndex) return;
+    if (nextIndex < 0 || nextIndex >= pageCount || nextIndex === pageIndex) return;
     setPageDirection(nextIndex > pageIndex ? 1 : -1);
     setPageIndex(nextIndex);
   };
@@ -359,57 +370,49 @@ function MobileKpiPages({
   };
 
   const currentPage = pages[pageIndex] || [];
+  const currentExtras = extrasByPage[pageIndex] || [];
   const currentPageSlots = Array.from(
-    { length: MOBILE_KPI_PAGE_SIZE },
-    (_, index) => currentPage[index] || null,
+    { length: Math.max(0, MOBILE_KPI_PAGE_SIZE + 2 - currentPage.length - currentExtras.length) },
+    () => null,
   );
 
   return (
     <>
-    <Stack spacing={1.25} sx={{ display: { xs: "flex", md: "none" } }}>
-      {pages.length > 1 ? (
-        <Box
-          sx={{
-            display: "flex",
-            justifyContent: "flex-end",
-            alignItems: "center",
-            gap: 0.5,
-            minHeight: 28,
-          }}
-        >
-          <IconButton
-            size="small"
-            onClick={() => handlePageChange(pageIndex - 1)}
-            disabled={pageIndex === 0}
-            sx={{
-              color: "rgba(255,255,255,0.7)",
-              "&.Mui-disabled": { color: "rgba(255,255,255,0.22)" },
-            }}
-          >
-            <ChevronLeftRoundedIcon sx={{ fontSize: 18 }} />
-          </IconButton>
-          <Typography variant="caption" color="text.secondary" sx={{ minWidth: 28, textAlign: "center" }}>
-            {pageIndex + 1}/{pages.length}
-          </Typography>
-          <IconButton
-            size="small"
-            onClick={() => handlePageChange(pageIndex + 1)}
-            disabled={pageIndex === pages.length - 1}
-            sx={{
-              color: "rgba(255,255,255,0.7)",
-              "&.Mui-disabled": { color: "rgba(255,255,255,0.22)" },
-            }}
-          >
-            <ChevronRightRoundedIcon sx={{ fontSize: 18 }} />
-          </IconButton>
-        </Box>
-      ) : null}
-      {pinMessage ? (
-        <Typography variant="caption" color="warning.main" sx={{ minHeight: 18 }}>
-          {pinMessage}
-        </Typography>
-      ) : null}
+    <div className="dz-panel dz-phone-only">
+      <div className="dz-ph">
+        <div style={{ minWidth: 0 }}>
+          <h2 className="dz-pt">Performance</h2>
+          {pinMessage ? (
+            <p className="dz-ps" style={{ color: "var(--dz-warn)" }}>{pinMessage}</p>
+          ) : pageCount > 1 ? (
+            <p className="dz-ps">vs previous period · page {pageIndex + 1} of {pageCount}</p>
+          ) : null}
+        </div>
+        {pageCount > 1 ? (
+          <Stack direction="row" spacing={0.25} alignItems="center">
+            <IconButton
+              size="small"
+              aria-label="Previous metrics"
+              onClick={() => handlePageChange(pageIndex - 1)}
+              disabled={pageIndex === 0}
+              sx={{ color: "text.secondary", border: "1px solid", borderColor: "divider", bgcolor: "background.paper" }}
+            >
+              <ChevronLeftRoundedIcon sx={{ fontSize: 18 }} />
+            </IconButton>
+            <IconButton
+              size="small"
+              aria-label="Next metrics"
+              onClick={() => handlePageChange(pageIndex + 1)}
+              disabled={pageIndex === pageCount - 1}
+              sx={{ color: "text.secondary", border: "1px solid", borderColor: "divider", bgcolor: "background.paper" }}
+            >
+              <ChevronRightRoundedIcon sx={{ fontSize: 18 }} />
+            </IconButton>
+          </Stack>
+        ) : null}
+      </div>
       {isEditing ? (
+        <div className="dz-pb">
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
@@ -491,6 +494,7 @@ function MobileKpiPages({
             </Stack>
           </SortableContext>
         </DndContext>
+        </div>
       ) : (
         <Box
           sx={{ position: "relative", overflow: "hidden" }}
@@ -507,52 +511,60 @@ function MobileKpiPages({
               exit="exit"
               transition={{ duration: 0.22, ease: "easeOut" }}
             >
-              <Grid container spacing={2} columns={12}>
-                {currentPageSlots.map((metricId, index) =>
-                  metricId ? (
-                    <Grid
-                      key={metricId}
-                      size={cardsById.get(metricId)?.size}
-                      sx={cardsById.get(metricId)?.sx}
-                    >
-                      {cloneElement(cardsById.get(metricId)?.node, {
-                        bottomRightAccessory: buildPinAccessory(
-                          pinnedSet.has(metricId),
-                          () => handleTogglePin(metricId),
-                        ),
-                      })}
-                    </Grid>
-                  ) : (
-                    <Grid
-                      key={`empty-mobile-kpi-slot-${pageIndex}-${index}`}
-                      size={{ xs: 6, sm: 6, md: 3 }}
-                    >
-                      <Box
-                        aria-hidden="true"
-                        sx={{
-                          minHeight: MOBILE_KPI_SLOT_PLACEHOLDER_HEIGHT,
-                          borderRadius: "12px",
-                          visibility: "hidden",
-                        }}
-                      />
-                    </Grid>
-                  ),
-                )}
-              </Grid>
+              <Box
+                sx={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+                  gap: "1px",
+                  bgcolor: "divider",
+                }}
+              >
+                {currentPage.map((metricId) => (
+                  <Box key={metricId} sx={{ bgcolor: "background.paper", minWidth: 0 }}>
+                    {cloneElement(cardsById.get(metricId)?.node, {
+                      variant: "cell",
+                      bottomRightAccessory: buildPinAccessory(
+                        pinnedSet.has(metricId),
+                        () => handleTogglePin(metricId),
+                      ),
+                    })}
+                  </Box>
+                ))}
+                {currentExtras.map((card) => (
+                  <Box key={card.id} sx={{ bgcolor: "background.paper", minWidth: 0 }}>
+                    {cloneElement(card.node, { variant: "cell", centerOnMobile: false })}
+                  </Box>
+                ))}
+                {currentPageSlots.map((_, index) => (
+                  <Box
+                    key={`empty-mobile-kpi-slot-${pageIndex}-${index}`}
+                    aria-hidden="true"
+                    sx={{ minHeight: MOBILE_KPI_SLOT_PLACEHOLDER_HEIGHT, bgcolor: "background.paper" }}
+                  />
+                ))}
+              </Box>
             </motion.div>
           </AnimatePresence>
         </Box>
       )}
-      {footerCards.length > 0 ? (
-        <Grid container spacing={2} columns={12}>
-          {footerCards.map((card) => (
-            <Grid key={card.id} size={card.size} sx={card.sx}>
-              {card.node}
-            </Grid>
-          ))}
-        </Grid>
+      {isEditing && footerCards.some((card) => card.id !== "performance") ? (
+        <div className="dz-pb">
+          <Grid container spacing={2} columns={12}>
+            {footerCards.filter((card) => card.id !== "performance").map((card) => (
+              <Grid key={card.id} size={card.size} sx={card.sx}>
+                {card.node}
+              </Grid>
+            ))}
+          </Grid>
+        </div>
       ) : null}
-    </Stack>
+    </div>
+    {/* Web performance is its own panel on phones, as on desktop */}
+    {footerCards.filter((card) => card.id === "performance").map((card) => (
+      <div key={card.id} className="dz-phone-only" style={{ marginTop: 10 }}>
+        {card.node}
+      </div>
+    ))}
     </>
   );
 }
@@ -610,6 +622,7 @@ function DesktopKpiCard({
       }}
     >
       <KPIStat
+        variant={isEditing ? "card" : "cell"}
         label={metric.label}
         value={metric.value}
         unavailable={metric.unavailable}
@@ -971,7 +984,7 @@ function buildDesktopMetrics({
         rightActive: checkoutMode === "R",
         rightLabel: "R",
         leftColor: "primary.main",
-        rightColor: "#10b981",
+        rightColor: "var(--dz-series)",
         onClick: onCheckoutModeToggle,
       }),
       value:
@@ -1220,40 +1233,27 @@ function DesktopKpiPages({
 
   return (
     <>
-    <Stack spacing={1.25}>
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          minHeight: 34,
-        }}
-      >
-        <Stack direction="row" spacing={1} alignItems="center">
-          <Box sx={{ minHeight: 24 }}>
-            {pinMessage ? (
-              <Typography variant="caption" color="warning.main">
-                {pinMessage}
-              </Typography>
-            ) : null}
-          </Box>
-          {isEditing ? (
-            <Typography variant="caption" color="text.secondary" sx={{ px: 0.5 }}>
-              KPI edit mode: drag within pinned or unpinned groups. Page placement updates automatically.
-            </Typography>
+    <div className="dz-panel">
+      <div className="dz-ph">
+        <div style={{ minWidth: 0 }}>
+          <h2 className="dz-pt">Performance</h2>
+          {pinMessage ? (
+            <p className="dz-ps" style={{ color: "var(--dz-warn)" }}>{pinMessage}</p>
+          ) : isEditing ? (
+            <p className="dz-ps">KPI edit mode: drag within pinned or unpinned groups. Page placement updates automatically.</p>
+          ) : pages.length > 1 ? (
+            <p className="dz-ps">vs previous period · page {pageIndex + 1} of {pages.length}</p>
           ) : null}
-        </Stack>
+        </div>
         <Stack direction="row" spacing={0.25} alignItems="center">
           {pages.length > 1 ? (
             <>
               <IconButton
                 size="small"
+                aria-label="Previous metrics"
                 onClick={() => handlePageChange(pageIndex - 1)}
                 disabled={pageIndex === 0}
-                sx={{
-                  color: "text.secondary",
-                  bgcolor: "rgba(255,255,255,0.03)",
-                }}
+                sx={{ color: "text.secondary", border: "1px solid", borderColor: "divider", bgcolor: "background.paper" }}
               >
                 <ChevronLeftRoundedIcon fontSize="small" />
               </IconButton>
@@ -1262,21 +1262,20 @@ function DesktopKpiPages({
               </Typography>
               <IconButton
                 size="small"
+                aria-label="Next metrics"
                 onClick={() => handlePageChange(pageIndex + 1)}
                 disabled={pageIndex === pages.length - 1}
-                sx={{
-                  color: "text.secondary",
-                  bgcolor: "rgba(255,255,255,0.03)",
-                }}
+                sx={{ color: "text.secondary", border: "1px solid", borderColor: "divider", bgcolor: "background.paper" }}
               >
                 <ChevronRightRoundedIcon fontSize="small" />
               </IconButton>
             </>
           ) : null}
         </Stack>
-      </Box>
+      </div>
 
       {isEditing ? (
+        <div className="dz-pb">
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
@@ -1328,6 +1327,7 @@ function DesktopKpiPages({
             </Stack>
           </SortableContext>
         </DndContext>
+        </div>
       ) : (
         <Box sx={{ overflow: "hidden", position: "relative" }}>
           <AnimatePresence mode="wait" initial={false} custom={pageDirection}>
@@ -1344,7 +1344,8 @@ function DesktopKpiPages({
                 sx={{
                   display: "grid",
                   gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-                  gap: 2,
+                  gap: "1px",
+                  bgcolor: "divider",
                 }}
               >
                 {currentPageSlots.map((metricId, index) =>
@@ -1362,8 +1363,7 @@ function DesktopKpiPages({
                       aria-hidden="true"
                       sx={{
                         minHeight: 110,
-                        borderRadius: "12px",
-                        visibility: "hidden",
+                        bgcolor: "background.paper",
                       }}
                     />
                   ),
@@ -1373,7 +1373,7 @@ function DesktopKpiPages({
           </AnimatePresence>
         </Box>
       )}
-    </Stack>
+    </div>
     </>
   );
 }
@@ -1509,16 +1509,7 @@ function KPIs({
   const utmCampaign = query?.utm_campaign;
   const salesChannel = query?.sales_channel;
   const deviceType = query?.device_type;
-  const rawDiscountCode = query?.discount_code;
-  const discountCodes = useMemo(
-    () =>
-      Array.isArray(rawDiscountCode)
-        ? rawDiscountCode
-        : rawDiscountCode
-          ? [rawDiscountCode]
-          : [],
-    [rawDiscountCode],
-  );
+  const discountCode = query?.discount_code;
   const city = query?.city;
   const { convertAmount, formatConvertedAmount } = useInrCurrency(brandKey, end);
   const { loading, deltaLoading, data, webVitalsData } = useDashboardKpiData({
@@ -1559,11 +1550,9 @@ function KPIs({
         Array.isArray(utmCampaign) && utmCampaign.length > 0
           ? { key: "campaign", label: `campaign: ${utmCampaign}` }
           : null,
-        discountCodes.length > 0
-          ? { key: "discount", label: `discount: ${discountCodes.join(", ")}` }
-          : null,
+        discountCode ? { key: "discount", label: `discount: ${discountCode}` } : null,
       ].filter(Boolean),
-    [utmSource, utmMedium, utmCampaign, discountCodes],
+    [utmSource, utmMedium, utmCampaign, discountCode],
   );
 
   const desktopCardsById = useMemo(
@@ -1754,33 +1743,14 @@ function KPIs({
         id: "performance",
         size: { xs: 12, sm: 12, md: 3 },
         node: (
-          <KPIStat
-            label="Web Performance(Avg)"
-            value={webVitalsData.performanceAvg ?? 0}
+          <WebPerformanceCard
+            average={webVitalsData.performanceAvg}
+            change={webVitalsData.performanceChange}
             loading={webVitalsData.loading}
-            deltaLoading={webVitalsData.loading}
-            formatter={(value) => nfFloat.format(value)}
-            delta={
-              typeof webVitalsData.performanceChange === "number"
-                ? {
-                    value: webVitalsData.performanceChange,
-                    direction:
-                      webVitalsData.performanceChange > 0
-                        ? "up"
-                        : webVitalsData.performanceChange < 0
-                          ? "down"
-                          : "flat",
-                  }
-                : undefined
-            }
-            centerOnMobile
-            activeColor="#06b6d4"
-            onSelect={onSelectMetric ? () => onSelectMetric("performance") : undefined}
-            onSelectionToggle={
-              onToggleMetric ? () => onToggleMetric("performance") : undefined
-            }
             selected={activeMetric === "performance"}
-            selectionIndicatorSelected={selectedMetrics.includes("performance")}
+            radioSelected={selectedMetrics.includes("performance")}
+            onSelect={onSelectMetric ? () => onSelectMetric("performance") : undefined}
+            onToggle={onToggleMetric ? () => onToggleMetric("performance") : undefined}
           />
         ),
       });
@@ -2231,7 +2201,7 @@ function KPIs({
                     rightActive: checkoutMode === "R",
                     rightLabel: "R",
                     leftColor: "primary.main",
-                    rightColor: "#10b981",
+                    rightColor: "var(--dz-series)",
                     onClick: () =>
                       setCheckoutMode((prev) => (prev === "R" ? "C" : "R")),
                   })}

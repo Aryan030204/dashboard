@@ -3,7 +3,7 @@
 // effect on the next deploy/restart.
 //
 //   INTENT_BRANDS_ALLOWLIST=bbb_shop,pts_shop,shyle_shop
-//     Brands accepted by /track. Membership is the "active" flag: a brand that is
+//     Brands accepted by /custom-events. Membership is the "active" flag: a brand that is
 //     not listed is unknown or inactive and gets 400.
 //
 //   INTENT_BRAND_TIMEZONES=bbb_shop=Asia/Kolkata,pts_shop=Asia/Kolkata

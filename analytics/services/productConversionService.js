@@ -4,7 +4,9 @@ const {
   buildCompletedHourCutoffContext,
   buildCompletedHourOrderCutoffTime,
 } = require("./metricsFoundation");
-const { shiftDays } = require("../shared/utils/date");
+const { shiftDays, daysInclusive } = require("../shared/utils/date");
+const { loadLostRevenueByVariant, lostRevenueFields } = require("./oosLostRevenueService");
+const logger = require("../shared/utils/logger");
 
 // hourly_product_sessions only retains a rolling window (rows older than
 // this are archived to S3 and purged — see scripts/purge-hourly-product-sessions.js).
@@ -153,6 +155,16 @@ function buildMetricFilterExpression(field, withCollection = false) {
   }
 }
 
+// The out-of-stock date range of the inventory table's lost revenue column. Optional: anything else means no column.
+function normalizeOosRange(query) {
+  const start = String(query.oos_start || "");
+  const end = String(query.oos_end || "");
+  const isoDay = /^\d{4}-\d{2}-\d{2}$/;
+  if (!isoDay.test(start) || !isoDay.test(end)) return null;
+  const days = daysInclusive(start, end);
+  return days >= 1 && days <= 31 ? { start, end } : null;
+}
+
 function normalizeProductConversionRequest(query, options = {}) {
   const range = normalizeRangeQuery(query, {
     defaultToToday: true,
@@ -204,6 +216,7 @@ function normalizeProductConversionRequest(query, options = {}) {
       inventoryPeriod: (query.inventory_period || "7d").toLowerCase(),
       brandKey: query.brand_key,
       inventoryOnly,
+      oosRange: normalizeOosRange(query),
       timezone: range.timezone || options.timezone,
     },
   };
@@ -927,15 +940,18 @@ function buildProductConversionService() {
               drr: drr,
               liveQty,
               variant_id: variantId,
+              variantIds: new Set(),
               sku,
               updated_at: parsed.updated_at || null,
               calculation_date: shopCache.cachedAt || null,
               previous: null,
             });
+            if (variantId) grouped.get(groupKey).variantIds.add(extractNumericId(variantId, "ProductVariant"));
             return;
           }
 
           const current = grouped.get(groupKey);
+          if (variantId) current.variantIds.add(extractNumericId(variantId, "ProductVariant"));
           if (parsed.product_title) current.productTitles.add(parsed.product_title);
           current.drr += drr;
           current.liveQty += liveQty;
@@ -965,6 +981,7 @@ function buildProductConversionService() {
           drr: Number(row.drr || 0),
           doh: row.drr > 0 ? Number(row.liveQty / row.drr) : 0,
           variant_id: row.variant_id,
+          variant_ids: Array.from(row.variantIds),
           sku: row.sku,
           updated_at: row.updated_at,
           calculation_date: row.calculation_date,
@@ -1063,12 +1080,32 @@ function buildProductConversionService() {
     }
   }
 
+  // Adds the lost revenue of the picked stock-out range to every inventory row (before sorting, so it can be sorted
+  // on). The table keeps working when the estimates cannot be read.
+  async function addLostRevenue(rows, spec) {
+    let byVariant = null;
+    if (spec.oosRange && spec.conn && rows.length) {
+      try {
+        byVariant = await loadLostRevenueByVariant({ conn: spec.conn, ...spec.oosRange, timezone: spec.timezone });
+      } catch (err) {
+        logger.warn("[productConversion] could not read lost revenue estimates", { error: err && err.message });
+      }
+    }
+    return {
+      available: !!byVariant,
+      rows: rows.map(({ variant_ids: variantIds = [], ...row }) =>
+        byVariant ? { ...row, ...lostRevenueFields(byVariant, variantIds) } : row,
+      ),
+    };
+  }
+
   async function getProductConversion(spec) {
     if (spec.inventoryOnly) {
       const redisRows = await getInventoryOnlyRowsFromRedis(spec, spec.resolveShopSubdomain);
       const searched = applySearch(redisRows, spec.search);
       const filtered = applyInventoryFilters(searched, spec.filters);
-      const sorted = sortRows(filtered, spec.sortBy, spec.sortDir);
+      const lost = await addLostRevenue(filtered, spec);
+      const sorted = sortRows(lost.rows, spec.sortBy, spec.sortDir);
       const paged = sorted.slice(
         (spec.page - 1) * spec.pageSize,
         (spec.page - 1) * spec.pageSize + spec.pageSize,
@@ -1082,6 +1119,7 @@ function buildProductConversionService() {
         total_count: sorted.length,
         rows: paged,
         sort: { by: spec.sortBy, dir: spec.sortDir.toLowerCase() },
+        lost_revenue_available: lost.available,
       };
     }
 

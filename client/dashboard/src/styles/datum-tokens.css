@@ -1,0 +1,92 @@
+/*
+ * Datum design tokens (light + dark).
+ * Source of truth for the visual system; mirrored in src/design/tokens.js
+ * (parity enforced by src/design/tokens.parity.node.test.js).
+ * Prefixed "--dz-" so they never collide with the shadcn/Tailwind variables in index.css.
+ * Dark mode is driven by the existing `dark` class on <html> (and body[data-theme="dark"]).
+ */
+:root {
+  --dz-bg: #F5F6F5;
+  --dz-side: #FBFCFB;
+  --dz-panel: #FFFFFF;
+  --dz-sunk: #F1F3F2;
+  --dz-hover: #F4F6F5;
+  --dz-line: #E3E7E5;
+  --dz-line-2: #D1D8D4;
+  --dz-text: #0E1712;
+  --dz-text-2: #3A4741;
+  --dz-muted: #5D6B64;
+  --dz-accent: #0F7A50;
+  --dz-accent-hi: #0B6341;
+  --dz-accent-soft: #E6F2EC;
+  --dz-accent-ink: #FFFFFF;
+  --dz-accent-line: #9FCDB7;
+  --dz-good: #127A4A;
+  --dz-bad: #C0392B;
+  --dz-warn: #8F5E00;
+  --dz-info: #1F5FC4;
+  --dz-good-bg: #E5F3EB;
+  --dz-bad-bg: #FBEAE7;
+  --dz-warn-bg: #FBF1DD;
+  --dz-info-bg: #E8EFFB;
+  --dz-c1: #2a78d6;
+  --dz-c2: #eb6834;
+  --dz-c3: #1baf7a;
+  --dz-c4: #eda100;
+  --dz-c5: #e87ba4;
+  --dz-c6: #008300;
+  --dz-prev: #B5BFBA;
+  --dz-grid: #EDF0EE;
+  --dz-scrim: rgba(14, 23, 18, 0.42);
+  --dz-shadow: 0 1px 2px rgba(14, 23, 18, 0.05);
+  --dz-series: #10b981;
+  --dz-pay1: #2cc995;
+  --dz-pay2: #1f5748;
+  --dz-pay3: #8da399;
+  --dz-font: "Geist", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --dz-font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --dz-r-panel: 12px;
+  --dz-r-control: 8px;
+  --dz-r-tag: 6px;
+}
+
+:root.dark,
+body[data-theme="dark"] {
+  --dz-bg: #0F1117;
+  --dz-side: #12141B;
+  --dz-panel: #171A22;
+  --dz-sunk: #12141B;
+  --dz-hover: #1D212B;
+  --dz-line: #262B36;
+  --dz-line-2: #343A48;
+  --dz-text: #E6E8EE;
+  --dz-text-2: #BAC0CD;
+  --dz-muted: #8B93A5;
+  --dz-accent: #8FA6E3;
+  --dz-accent-hi: #A6B9EC;
+  --dz-accent-soft: rgba(143, 166, 227, 0.14);
+  --dz-accent-ink: #0E1220;
+  --dz-accent-line: rgba(143, 166, 227, 0.45);
+  --dz-good: #6CC49A;
+  --dz-bad: #E88A86;
+  --dz-warn: #D9B36C;
+  --dz-info: #7FB4D9;
+  --dz-good-bg: rgba(108, 196, 154, 0.13);
+  --dz-bad-bg: rgba(232, 138, 134, 0.13);
+  --dz-warn-bg: rgba(217, 179, 108, 0.13);
+  --dz-info-bg: rgba(127, 180, 217, 0.13);
+  --dz-c1: #6F9BE0;
+  --dz-c2: #E0956B;
+  --dz-c3: #5FB8A5;
+  --dz-c4: #D4B061;
+  --dz-c5: #C98BB5;
+  --dz-c6: #8F87D6;
+  --dz-prev: #4A5163;
+  --dz-grid: #1E222C;
+  --dz-scrim: rgba(0, 0, 0, 0.6);
+  --dz-shadow: none;
+  --dz-series: #8FA6E3;
+  --dz-pay1: #8FA6E3;
+  --dz-pay2: #5B6DAA;
+  --dz-pay3: #B4BCD1;
+}

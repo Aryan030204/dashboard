@@ -19,9 +19,10 @@ function httpError(status, message) {
 }
 
 // Only payloads whose event_name is on the Kafka list (topicRouting.KAFKA_EVENTS) take
-// the Kafka path. Everything else, including the CI pixel (it sends event_type, not
-// event_name) and event names such as checkout_initiated, buy_now and add_to_cart,
-// falls through to the legacy Mongo handler.
+// the Kafka path; the middleware calls next() for everything else. POST /custom-events
+// answers those with a 400 (createRejectUnsupportedEvent below). The CI pixel (it sends
+// event_type, not event_name) and event names such as checkout_initiated, buy_now and
+// add_to_cart belong to the legacy POST /track and Mongo.
 function isIntentEvent(body) {
   return isKafkaEvent(body?.event_name);
 }
@@ -77,16 +78,16 @@ function buildIntentMessage(body, brand, brandTimezone, now = new Date()) {
   return buildEventMessage({ ...common, raw });
 }
 
-// Express middleware for POST /track. Handles intent events and calls next() for
-// everything else.
-function createIntentTrack({ publisher, brandAllowlist, logger }) {
+// Express middleware for POST /custom-events. Handles intent events and calls next() for
+// everything else. `tag` is the prefix of its log lines ("[custom-events] kafka ack ...").
+function createIntentTrack({ publisher, brandAllowlist, logger, tag = "custom-events" }) {
   async function handle(req, res) {
     const body = req.body || {};
     const brand = resolveBrand(req, body);
     const ctx = { event_id: body.event_id ?? null, brand, event_name: body.event_name };
 
     if (!brandAllowlist) {
-      logger.error("[track] intent ingestion is not configured (brand allow-list invalid)");
+      logger.error(`[${tag}] intent ingestion is not configured (brand allow-list invalid)`);
       return res.status(503).json({ error: "Failed to queue event" });
     }
     if (!brand || !brandAllowlist.isKnownBrand(brand)) {
@@ -107,7 +108,7 @@ function createIntentTrack({ publisher, brandAllowlist, logger }) {
       if (err?.status === 413) return res.status(413).json({ error: "Event payload too large" });
       if (err?.status === 400) {
         logger.warn(
-          `[track] rejected intent event event_id=${ctx.event_id} brand=${brand} event_name=${ctx.event_name}: ${err.message}`,
+          `[${tag}] rejected intent event event_id=${ctx.event_id} brand=${brand} event_name=${ctx.event_name}: ${err.message}`,
         );
         return res.status(400).json({ error: "invalid event payload" });
       }
@@ -116,7 +117,7 @@ function createIntentTrack({ publisher, brandAllowlist, logger }) {
 
     if (message.occurred_at !== message.client_occurred_at) {
       logger.warn(
-        `[track] future client timestamp normalized event_id=${message.event_id} brand=${brand} event_name=${message.event_name} ` +
+        `[${tag}] future client timestamp normalized event_id=${message.event_id} brand=${brand} event_name=${message.event_name} ` +
           `client=${message.client_occurred_at} received=${message.received_at}`,
       );
     }
@@ -129,13 +130,13 @@ function createIntentTrack({ publisher, brandAllowlist, logger }) {
         value: serializeMessage(message),
       });
       logger.info(
-        `[track] kafka ack event_id=${message.event_id} brand=${brand} event_name=${message.event_name} ` +
+        `[${tag}] kafka ack event_id=${message.event_id} brand=${brand} event_name=${message.event_name} ` +
           `topic=${topic} partition=${ack.partition} offset=${ack.offset}`,
       );
       return res.status(202).json({ message: "Event accepted", event_id: message.event_id });
     } catch (err) {
       logger.error(
-        `[track] kafka publish failed event_id=${message.event_id} brand=${brand} event_name=${message.event_name} ` +
+        `[${tag}] kafka publish failed event_id=${message.event_id} brand=${brand} event_name=${message.event_name} ` +
           `topic=${topic} category=${err?.category || "unknown"}: ${err?.message}`,
       );
       return res.status(503).json({ error: "Failed to queue event" });
@@ -145,10 +146,21 @@ function createIntentTrack({ publisher, brandAllowlist, logger }) {
   return function intentTrack(req, res, next) {
     if (!isIntentEvent(req.body)) return next();
     handle(req, res).catch((err) => {
-      logger.error("[track] unexpected intent error:", err);
+      logger.error(`[${tag}] unexpected intent error:`, err);
       if (!res.headersSent) res.status(500).json({ error: "Failed to track alert" });
     });
   };
 }
 
-module.exports = { createIntentTrack, buildIntentMessage, isIntentEvent };
+// The end of the /custom-events chain: a payload that is not one of the pixel events (a legacy CI / RS event, an
+// unknown event_name) is refused. It is never saved to Mongo here; legacy events are sent to POST /track.
+function createRejectUnsupportedEvent({ logger }) {
+  return function rejectUnsupportedEvent(req, res) {
+    logger.warn(
+      `[custom-events] unsupported payload event_name=${req.body?.event_name ?? null} event_type=${req.body?.event_type ?? null}`,
+    );
+    return res.status(400).json({ error: "unsupported event_name" });
+  };
+}
+
+module.exports = { createIntentTrack, createRejectUnsupportedEvent, buildIntentMessage, isIntentEvent };

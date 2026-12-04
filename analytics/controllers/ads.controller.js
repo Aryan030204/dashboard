@@ -3,6 +3,8 @@ const adsPerformanceService = require("../services/adsPerformance.service");
 const adsAlertRulesService = require("../services/adsAlertRules.service");
 const metaAdsCredentialsService = require("../services/metaAdsCredentials.service");
 const googleAdsCredentialsService = require("../services/googleAdsCredentials.service");
+const pnlCostConfigService = require("../services/pnlCostConfig.service");
+const pnlProductConfigService = require("../services/pnlProductConfig.service");
 const { triggerPnlBackfill } = require("../shared/utils/pipelineClient");
 
 function isoDaysAgo(days) {
@@ -19,10 +21,37 @@ function rangeFrom(req) {
   };
 }
 
+function channelFrom(req) {
+  return req.query.channel ? String(req.query.channel) : null;
+}
+
+// COGS from the brand's P&L cost settings, for profit and break-even ROAS.
+// The Ads page still loads (without profit) if the settings can't be read.
+async function marginInputs(brandKey) {
+  try {
+    const [total, product] = await Promise.all([
+      pnlCostConfigService.getTotalConfig(brandKey),
+      pnlProductConfigService.getProductConfig(brandKey),
+    ]);
+    return { cogs: total?.costs?.cogs || null, gstPct: total?.gstPct, productCogs: product?.productConfig || {} };
+  } catch (error) {
+    if (error?.status === 400) return {};
+    console.warn("[ads] could not read P&L cost settings", { brandKey, message: error?.message });
+    return {};
+  }
+}
+
 const adsController = {
   async overview(req, res) {
     try {
-      return res.json(await adsPerformanceService.getOverview({ conn: req.brandDb?.sequelize, ...rangeFrom(req) }));
+      return res.json(
+        await adsPerformanceService.getOverview({
+          conn: req.brandDb?.sequelize,
+          ...rangeFrom(req),
+          channel: channelFrom(req),
+          margin: await marginInputs(req.brandKey),
+        }),
+      );
     } catch (error) {
       return handleControllerError(res, error, "ads-overview failed");
     }
@@ -37,7 +66,7 @@ const adsController = {
         await adsPerformanceService.getCampaigns({
           conn: req.brandDb?.sequelize,
           ...rangeFrom(req),
-          channel: req.query.channel ? String(req.query.channel) : null,
+          channel: channelFrom(req),
           rules,
         }),
       );
@@ -63,7 +92,14 @@ const adsController = {
 
   async products(req, res) {
     try {
-      return res.json(await adsPerformanceService.getProducts({ conn: req.brandDb?.sequelize, ...rangeFrom(req) }));
+      return res.json(
+        await adsPerformanceService.getProducts({
+          conn: req.brandDb?.sequelize,
+          ...rangeFrom(req),
+          channel: channelFrom(req),
+          margin: await marginInputs(req.brandKey),
+        }),
+      );
     } catch (error) {
       return handleControllerError(res, error, "ads-products failed");
     }

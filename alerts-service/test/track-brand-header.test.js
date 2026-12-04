@@ -84,12 +84,12 @@ async function postTrack(body, headers = {}) {
   const publisher = { publish: async (m) => (sent.push(m), { partition: 0, offset: '1' }) };
   const app = express();
   app.use(express.json());
-  app.post('/track', createIntentTrack({ publisher, brandAllowlist: ALLOW, logger: SILENT }));
+  app.post('/custom-events', createIntentTrack({ publisher, brandAllowlist: ALLOW, logger: SILENT }));
   const server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
   try {
-    const res = await fetch(`http://127.0.0.1:${server.address().port}/track`, {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/custom-events`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),

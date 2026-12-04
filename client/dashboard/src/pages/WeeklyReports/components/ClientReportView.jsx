@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert, Box, Button, Chip, Paper, Stack, Typography } from "@mui/material";
 import { EmptyStateCard, SectionFallback } from "../../../routes/shared/RouteUi.jsx";
-import { formatReportDate, formatWeekLabel } from "../weeklyReportsFormat.js";
+import { formatWeekLabel } from "../weeklyReportsFormat.js";
 import { SlideViewerDialog } from "./SlideViewer.jsx";
 
 // The API already returns only published reports to non-admins; the status check just keeps this
@@ -14,7 +14,6 @@ function publishedReports(reports) {
 
 function ReportTile({ report, onPreview }) {
   const week = formatWeekLabel(report.reporting_week);
-  const publishedOn = formatReportDate(report.published_at);
   const canPreview = Number(report.slide_count) > 0;
 
   return (
@@ -42,7 +41,7 @@ function ReportTile({ report, onPreview }) {
             WebkitBoxOrient: "vertical",
             overflowWrap: "anywhere",
             // Always reserve two lines, so a one-line title does not pull the rows below it up and
-            // the week, date and button line up across every tile in the row.
+            // the week and button line up across every tile in the row.
             lineHeight: 1.4,
             minHeight: "2.8em",
           }}
@@ -59,11 +58,6 @@ function ReportTile({ report, onPreview }) {
               label={week}
               sx={{ fontWeight: 600, maxWidth: "100%" }}
             />
-          )}
-          {publishedOn && (
-            <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
-              Published {publishedOn}
-            </Typography>
           )}
         </Box>
       </Box>

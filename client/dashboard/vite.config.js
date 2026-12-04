@@ -24,11 +24,19 @@ export default defineConfig({
       includeAssets: ['favicon.png', 'brand-logo-final.png'],
       workbox: {
         importScripts: ['/firebase-messaging-sw.js'],
-        navigateFallbackDenylist: [/^\/api\//, /^\/auth\//],
-        skipWaiting: true,
-        clientsClaim: true,
+        // Never answer page loads from a precached index.html: that kept users
+        // on the previous deploy until a second reload. HTML is left out of the
+        // precache and fetched network-first (cache only used when offline);
+        // hashed JS/CSS stay precached since every deploy renames them.
+        globPatterns: ['**/*.{js,css}'],
+        navigateFallback: null,
         cleanupOutdatedCaches: true,
         runtimeCaching: [
+          {
+            urlPattern: ({ request }) => request.mode === 'navigate',
+            handler: 'NetworkFirst',
+            options: { cacheName: 'pages', networkTimeoutSeconds: 5 },
+          },
           {
             urlPattern: /^\/api\//,
             handler: 'NetworkOnly',
@@ -161,6 +169,14 @@ export default defineConfig({
         rewrite: (path) => path.replace(/^\/api/, ''),
       },
 
+      // NDD / SLA reports service (must stay above the catch-all)
+      '/api/ndd-sla': {
+        target: 'http://localhost:8081',
+        changeOrigin: true,
+        secure: false,
+        rewrite: (path) => path.replace(/^\/api/, ''),
+      },
+
       // Weekly reports service (must stay above the catch-all)
       '/api/weekly-reports': {
         target: 'http://localhost:8081',
@@ -269,6 +285,14 @@ export default defineConfig({
 
       // Health monitor service
       '/api/health-monitor': {
+        target: 'http://localhost:8081',
+        changeOrigin: true,
+        secure: false,
+        rewrite: (path) => path.replace(/^\/api/, ''),
+      },
+
+      // NDD / SLA reports service (must stay above the catch-all)
+      '/api/ndd-sla': {
         target: 'http://localhost:8081',
         changeOrigin: true,
         secure: false,

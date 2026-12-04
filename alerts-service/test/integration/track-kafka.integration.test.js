@@ -45,9 +45,9 @@ test('real Kafka: /track publishes normalized events to the right topic with the
   const allow = createBrandAllowlist({ INTENT_BRANDS_ALLOWLIST: 'bbb_shop', INTENT_BRAND_TIMEZONES: 'bbb_shop=Asia/Kolkata' });
   const app = express();
   app.use(express.json());
-  app.post('/track', createIntentTrack({ publisher, brandAllowlist: allow, logger: SILENT }));
+  app.post('/custom-events', createIntentTrack({ publisher, brandAllowlist: allow, logger: SILENT }));
   const server = await new Promise((res) => { const s = app.listen(0, '127.0.0.1', () => res(s)); });
-  const url = `http://127.0.0.1:${server.address().port}/track`;
+  const url = `http://127.0.0.1:${server.address().port}/custom-events`;
   const post = (b) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 
   try {

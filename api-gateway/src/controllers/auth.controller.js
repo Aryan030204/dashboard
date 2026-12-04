@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const AdminUserService = require('../services/adminUser.service');
 const AdminDomainRuleService = require('../services/adminDomainRule.service');
 const ClientSettingsService = require('../services/clientSettings.service');
+const { ClientSettingsError, _pure: clientSettingsPure } = ClientSettingsService;
 const {
     recordAuthLogin,
     recordAuthRefresh,
@@ -287,10 +288,14 @@ exports.getClientSettings = async (req, res) => {
     try {
         const token = req.headers.authorization?.split(' ')[1];
         if (!token) return res.status(401).json({ error: 'Access token required' });
-        TokenService.verifyAccessToken(token);
+        const payload = TokenService.verifyAccessToken(token);
 
         const settings = await ClientSettingsService.getSettings();
-        return res.status(200).json({ settings });
+        // Admins see it all; a brand user only learns whether it applies to their own brands.
+        const visible = payload && isElevatedRole(payload.role)
+            ? settings
+            : clientSettingsPure.settingsForViewer(settings, payload?.brand_ids || []);
+        return res.status(200).json({ settings: visible });
     } catch (err) {
         logger.error('AuthController', 'Get client settings error', { error: err.message });
         return res.status(401).json({ error: 'Unauthorized' });
@@ -300,14 +305,17 @@ exports.getClientSettings = async (req, res) => {
 exports.adminUpdateClientSettings = async (req, res) => {
     try {
         requireAdminOrAuthor(req);
-        const { dashboard_banner_enabled } = req.body || {};
+        const { dashboard_banner_enabled, banner_message, banner_brands } = req.body || {};
         const settings = await ClientSettingsService.updateSettings({
             dashboardBannerEnabled: dashboard_banner_enabled,
+            bannerMessage: banner_message,
+            bannerBrands: banner_brands,
         });
         return res.status(200).json({ settings });
     } catch (err) {
         if (err.message === 'unauthorized') return res.status(401).json({ error: 'Unauthorized' });
         if (err.message === 'forbidden') return res.status(403).json({ error: 'Forbidden' });
+        if (err instanceof ClientSettingsError) return res.status(400).json({ error: err.message });
         logger.error('AuthController', 'Admin update client settings error', { error: err.message });
         return res.status(500).json({ error: 'Failed to update client settings' });
     }

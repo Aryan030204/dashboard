@@ -44,7 +44,6 @@ import {
   normalizeDataRestrictionConfig,
   isRangeOverDataRestrictionPeriod,
 } from "../lib/dateRange.js";
-import { MAX_DISCOUNT_CODES } from "../state/slices/filterSlice.js";
 
 // Date Presets (Same as MobileTopBar for consistency)
 const DATE_PRESETS = [
@@ -135,8 +134,8 @@ export default function UnifiedFilterBar({
   city = [],
   onCityChange,
   cityDisabled = false,
-  discountCodes = [],
-  onDiscountCodesChange,
+  discountCode = "",
+  onDiscountCodeChange,
   discountDisabled = false,
   productType,
   onProductTypeChange,
@@ -296,7 +295,7 @@ export default function UnifiedFilterBar({
     ...(Array.isArray(salesChannel) ? salesChannel : [salesChannel]),
     ...(Array.isArray(deviceType) ? deviceType : []),
     ...(Array.isArray(city) ? city : [city]),
-    ...(Array.isArray(discountCodes) ? discountCodes : [discountCodes]),
+    discountCode,
     ...(Array.isArray(productType) ? productType : []),
     ...(Array.isArray(productValue) ? productValue : [productValue])?.map(
       (p) => p?.id,
@@ -439,7 +438,7 @@ export default function UnifiedFilterBar({
 
   const utmButtonSx = {
     px: 1.5,
-    height: 40,
+    height: 32,
     maxWidth: { xs: 132, sm: 168, md: 220 },
     minWidth: 0,
     color: "text.secondary",
@@ -480,8 +479,6 @@ export default function UnifiedFilterBar({
   const hasDeviceTypeValue = Array.isArray(deviceType) && deviceType.length > 0;
   const hasCityValue = Array.isArray(city) && city.length > 0;
   const hasProductTypeValue = Array.isArray(productType) && productType.length > 0;
-  const selectedDiscountCodes = Array.isArray(discountCodes) ? discountCodes : [];
-  const hasDiscountValue = selectedDiscountCodes.length > 0;
   const exclusiveGroupReason = hasChannelValue
     ? "Channel"
     : hasDeviceTypeValue
@@ -493,17 +490,17 @@ export default function UnifiedFilterBar({
           : "";
   const disabledUtmTooltip = exclusiveGroupReason
     ? `Clear ${exclusiveGroupReason} filter to use UTM filters`
-    : hasDiscountValue
+    : discountCode
       ? "Clear discount filter to use UTM filters"
       : "Clear product filter to use UTM filters";
-  const disabledUtmNestedTooltip = exclusiveGroupReason || hasDiscountValue
+  const disabledUtmNestedTooltip = exclusiveGroupReason || discountCode
     ? disabledUtmTooltip
     : disableUtmMediumCampaign
       ? "Clear product filter to use Medium/Campaign"
       : "";
   const disabledProductTooltip = exclusiveGroupReason
     ? `Clear ${exclusiveGroupReason} filter to use product filter`
-    : hasDiscountValue
+    : discountCode
       ? "Clear discount filter to use product filter"
       : allowProductUtmSync
         ? "Clear UTM medium/campaign filters to use product filter"
@@ -520,6 +517,7 @@ export default function UnifiedFilterBar({
       {/* The Unified Bar */}
       <Paper
         elevation={0}
+        className="dz-ufb"
         sx={{
           display: "flex",
           alignItems: "center",
@@ -528,7 +526,7 @@ export default function UnifiedFilterBar({
           borderRadius: "12px",
           bgcolor: isDark ? "rgba(255,255,255,0.05)" : "#fff",
           overflow: "hidden",
-          height: 40,
+          height: 32,
         }}
       >
         {children}
@@ -631,7 +629,7 @@ export default function UnifiedFilterBar({
                   alignItems: "center",
                   gap: 0.75,
                   px: 2,
-                  height: 40,
+                  height: 32,
                   whiteSpace: "nowrap",
                   bgcolor: isDark
                     ? "rgba(255, 152, 0, 0.08)"
@@ -801,7 +799,7 @@ export default function UnifiedFilterBar({
                   }
                   sx={{
                     px: 1.5,
-                    height: 40,
+                    height: 32,
                     color: "error.main",
                     textTransform: "none",
                     fontWeight: 600,
@@ -1064,29 +1062,6 @@ export default function UnifiedFilterBar({
           </Button>
         )}
       </Paper>
-
-      {/* Download Button (Separate) - ONLY FOR ADMINS */}
-      {isAuthor && !hideAllExceptDate && (
-        <IconButton
-          onClick={onDownload}
-          sx={{
-            border: "1px solid",
-            borderColor: isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)",
-            borderRadius: "10px",
-            bgcolor: isDark ? "rgba(255,255,255,0.05)" : "#fff",
-            height: 40,
-            width: 40,
-            color: "text.secondary",
-            "&:hover": {
-              bgcolor: isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.05)",
-              color: "text.primary",
-            },
-          }}
-        >
-          <Download size={18} />
-        </IconButton>
-      )}
-
 
       {/* --- Popovers --- */}
 
@@ -1834,55 +1809,33 @@ export default function UnifiedFilterBar({
                       : "rgba(0,0,0,0.05)",
                   }}
                 >
-                  {hasDiscountValue && (
-                    <>
-                      <ListItemButton
-                        dense
-                        onClick={() => onDiscountCodesChange?.([])}
-                        sx={{ px: 2, py: 0.5 }}
-                      >
-                        <ListItemText
-                          primary={`Clear ${selectedDiscountCodes.length} selected`}
-                          primaryTypographyProps={{
-                            fontSize: "0.85rem",
-                            color: "error.main",
-                            fontWeight: 600,
-                          }}
-                        />
-                      </ListItemButton>
-                      <Box sx={{ px: 2, pb: 0.5 }}>
-                        <Typography
-                          variant="caption"
-                          color="text.secondary"
-                          sx={{ fontSize: "0.7rem" }}
-                        >
-                          {selectedDiscountCodes.length >= MAX_DISCOUNT_CODES
-                            ? `Max ${MAX_DISCOUNT_CODES} codes — data is aggregated`
-                            : `Select up to ${MAX_DISCOUNT_CODES} codes — data is aggregated`}
-                        </Typography>
-                      </Box>
-                    </>
+                  {discountCode && (
+                    <ListItemButton
+                      dense
+                      onClick={() => onDiscountCodeChange?.("")}
+                      sx={{ px: 2, py: 0.5 }}
+                    >
+                      <ListItemText
+                        primary="Clear discount"
+                        primaryTypographyProps={{
+                          fontSize: "0.85rem",
+                          color: "error.main",
+                          fontWeight: 600,
+                        }}
+                      />
+                    </ListItemButton>
                   )}
                   {(utmOptions?.discount_codes || [])
                     .filter((code) =>
                       code.toLowerCase().includes(discountSearch.toLowerCase()),
                     )
                     .map((code) => {
-                      const isSelected = selectedDiscountCodes.includes(code);
-                      const atLimit =
-                        !isSelected &&
-                        selectedDiscountCodes.length >= MAX_DISCOUNT_CODES;
+                      const isSelected = discountCode === code;
                       return (
                         <ListItemButton
                           key={code}
                           dense
-                          disabled={atLimit}
-                          onClick={() => {
-                            const next = isSelected
-                              ? selectedDiscountCodes.filter((c) => c !== code)
-                              : [...selectedDiscountCodes, code];
-                            onDiscountCodesChange?.(next);
-                          }}
+                          onClick={() => onDiscountCodeChange?.(isSelected ? "" : code)}
                           sx={{
                             px: 2,
                             py: 0.5,
@@ -2231,7 +2184,7 @@ export default function UnifiedFilterBar({
               onDeviceTypeChange([]);
               onCityChange?.([]);
               onProductChange(null);
-              onDiscountCodesChange?.([]);
+              onDiscountCodeChange?.("");
               onProductTypeChange?.([]);
               handleFilterClose();
             }}

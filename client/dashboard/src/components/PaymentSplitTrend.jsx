@@ -1,3 +1,4 @@
+import { Segmented } from "./datum/index.js";
 import { memo, useEffect, useMemo, useState } from "react";
 import {
   Card,
@@ -28,11 +29,15 @@ import {
 import { useInrCurrency } from "../lib/currency.js";
 import { useDashboardPaymentSplitTrendData } from "../features/dashboard/widgetDataHooks.js";
 
-const MAIN_COLOR = "#10b981";
+// Series colors are CSS variables (they change with light/dark), which MUI's alpha() cannot parse.
+// color-mix gives the same transparency and works with variables and hex alike.
+const tint = (color, opacity) => `color-mix(in srgb, ${color} ${Math.round(opacity * 100)}%, transparent)`;
+
+const MAIN_COLOR = "var(--dz-series)";
 const COLORS = {
-  prepaid: "#2cc995",
-  cod: "#1f5748",
-  partial: "#8da399",
+  prepaid: "var(--dz-pay1)",
+  cod: "var(--dz-pay2)",
+  partial: "var(--dz-pay3)",
 };
 const TOOLTIP_VALUE_COLORS = [
   "#ff6b6b",
@@ -502,7 +507,7 @@ export default memo(function PaymentSplitTrend({ query }) {
     <Card
       elevation={0}
       sx={{
-        borderRadius: isMobile ? 2 : 3,
+        borderRadius: "12px",
         minHeight: isMobile ? 320 : 310,
         overflow: "visible",
         position: "relative",
@@ -534,8 +539,8 @@ export default memo(function PaymentSplitTrend({ query }) {
           <Stack spacing={1}>
             <Typography
               variant="subtitle2"
-              color="text.secondary"
-              sx={{ fontWeight: 500 }}
+              color="text.primary"
+              sx={{ fontWeight: 600, fontSize: "14.5px", letterSpacing: "-0.01em" }}
             >
               {viewMode === "hourly" ? "Hour-wise trend" : "Day-wise trend"} - Mode of Payment {config.label}
             </Typography>
@@ -608,7 +613,7 @@ export default memo(function PaymentSplitTrend({ query }) {
                       border: "1px solid",
                       borderColor: MAIN_COLOR,
                       bgcolor: visibleBars.includes("comparison")
-                        ? alpha(MAIN_COLOR, 0.45)
+                        ? "color-mix(in srgb, var(--dz-series) 45%, transparent)"
                         : "transparent",
                       display: "flex",
                       alignItems: "center",
@@ -657,7 +662,7 @@ export default memo(function PaymentSplitTrend({ query }) {
                     size="small"
                     onClick={(e) => e.stopPropagation()}
                     sx={{
-                      color: alpha(series.color, 0.7),
+                      color: tint(series.color, 0.7),
                       "&.Mui-checked": {
                         color: series.color,
                       },
@@ -673,65 +678,34 @@ export default memo(function PaymentSplitTrend({ query }) {
             </Stack>
           </Stack>
 
-          <Stack direction="row" spacing={1}>
-            <FormControl size="small" sx={{ minWidth: 110 }}>
-              <Select
-                value={viewMode}
-                onChange={(e) => setViewMode(e.target.value)}
-                inputProps={{ "aria-label": "Payment split view mode" }}
-                sx={{
-                  borderRadius: 2,
-                  height: 30,
-                  fontSize: 13,
-                  fontWeight: 500,
-                  bgcolor: alpha(theme.palette.action.active, 0.04),
-                  "& .MuiOutlinedInput-notchedOutline": { border: "none" },
-                }}
-              >
-                <MenuItem value="hourly" disabled={!canUseHourly}>
-                  Hourly
-                </MenuItem>
-                <MenuItem value="daily">Daily</MenuItem>
-              </Select>
-            </FormControl>
-
-            <FormControl size="small" sx={{ minWidth: 110 }}>
-              <Select
-                value={chartMode}
-                onChange={(e) => setChartMode(e.target.value)}
-                inputProps={{ "aria-label": "Payment split chart mode" }}
-                sx={{
-                  borderRadius: 2,
-                  height: 30,
-                  fontSize: 13,
-                  fontWeight: 500,
-                  bgcolor: alpha(theme.palette.action.active, 0.04),
-                  "& .MuiOutlinedInput-notchedOutline": { border: "none" },
-                }}
-              >
-                <MenuItem value="line">Line</MenuItem>
-                <MenuItem value="bar">Bar</MenuItem>
-              </Select>
-            </FormControl>
-
-            <FormControl size="small" sx={{ minWidth: 140 }}>
-              <Select
-                value={metric}
-                onChange={(e) => setMetric(e.target.value)}
-                inputProps={{ "aria-label": "Payment split metric" }}
-                sx={{
-                  borderRadius: 2,
-                  height: 30,
-                  fontSize: 13,
-                  fontWeight: 500,
-                  bgcolor: alpha(theme.palette.action.active, 0.04),
-                  "& .MuiOutlinedInput-notchedOutline": { border: "none" },
-                }}
-              >
-                <MenuItem value="orders">Order count</MenuItem>
-                <MenuItem value="sales">Sales</MenuItem>
-              </Select>
-            </FormControl>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <Segmented
+              ariaLabel="Payment split view mode"
+              value={viewMode}
+              onChange={setViewMode}
+              options={[
+                { value: "hourly", label: "Hourly", disabled: !canUseHourly },
+                { value: "daily", label: "Daily" },
+              ]}
+            />
+            <Segmented
+              ariaLabel="Payment split chart mode"
+              value={chartMode}
+              onChange={setChartMode}
+              options={[
+                { value: "line", label: "Line" },
+                { value: "bar", label: "Bar" },
+              ]}
+            />
+            <Segmented
+              ariaLabel="Payment split metric"
+              value={metric}
+              onChange={setMetric}
+              options={[
+                { value: "orders", label: "Order count" },
+                { value: "sales", label: "Sales" },
+              ]}
+            />
           </Stack>
         </Box>
 
@@ -808,11 +782,11 @@ export default memo(function PaymentSplitTrend({ query }) {
                       hide={!visibleBars.includes("comparison")}
                       dataKey={series.comparisonPctKey}
                       name={series.key}
-                      stroke={alpha(series.color, 0.6)}
+                      stroke={tint(series.color, 0.6)}
                       strokeDasharray="5 5"
                       strokeWidth={2}
-                      dot={{ r: 3, fill: "white", stroke: alpha(series.color, 0.7), strokeWidth: 1.5 }}
-                      activeDot={{ r: 5, fill: alpha(series.color, 0.7), stroke: "white", strokeWidth: 2 }}
+                      dot={{ r: 3, fill: "white", stroke: tint(series.color, 0.7), strokeWidth: 1.5 }}
+                      activeDot={{ r: 5, fill: tint(series.color, 0.7), stroke: "white", strokeWidth: 2 }}
                     />
                   ))}
                   {selectedSeries.map((series) => (
@@ -876,7 +850,7 @@ export default memo(function PaymentSplitTrend({ query }) {
                       hide={!visibleBars.includes("comparison")}
                       dataKey={series.comparisonPctKey}
                       name={series.key}
-                      fill={alpha(series.color, 0.45)}
+                      fill={tint(series.color, 0.45)}
                       radius={[4, 4, 0, 0]}
                       maxBarSize={28}
                     >

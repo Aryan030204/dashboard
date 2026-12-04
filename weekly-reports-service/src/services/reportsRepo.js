@@ -297,7 +297,7 @@ function buildReportsRepo(pool, { logger } = {}) {
     async claimNext(workerId) {
       return inTransaction(async (conn) => {
         const [rows] = await conn.query(
-          `SELECT id, brand_key, source_storage_key, source_type FROM weekly_reports
+          `SELECT id, brand_key, source_storage_key, source_type, attempts FROM weekly_reports
             WHERE status = 'PROCESSING' AND locked_at IS NULL AND deleted_at IS NULL AND source_storage_key <> ''
             ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`,
         );
@@ -317,7 +317,8 @@ function buildReportsRepo(pool, { logger } = {}) {
           });
         }
         log.info("worker claimed the report", { report: Number(row.id), brand: row.brand_key, worker: workerId, sourceType });
-        return { id: Number(row.id), brandKey: row.brand_key, sourceKey: row.source_storage_key, sourceType };
+        // attempts includes this claim
+        return { id: Number(row.id), brandKey: row.brand_key, sourceKey: row.source_storage_key, sourceType, attempts: Number(row.attempts || 0) + 1 };
       });
     },
 
@@ -351,10 +352,30 @@ function buildReportsRepo(pool, { logger } = {}) {
       });
     },
 
+    // Puts a report back in the queue after a temporary failure. False when it is no longer processing (cancelled).
+    async requeue(id) {
+      const [res] = await pool.query(
+        `UPDATE weekly_reports SET locked_at = NULL, locked_by = NULL, stage = 'QUEUED', slides_total = NULL, slides_done = 0
+          WHERE id = ? AND status = 'PROCESSING' AND deleted_at IS NULL`,
+        [id],
+      );
+      return res.affectedRows > 0;
+    },
+
     // Anything still PROCESSING and locked longer than the timeout (crashed worker, upload that
-    // never finished) is failed so it cannot sit there forever.
-    async failStale(timeoutMs) {
+    // never finished) is failed so it cannot sit there forever. With `maxAttempts`, a job whose worker was
+    // interrupted (its source is stored) goes back in the queue first, until it has been claimed that many times.
+    async failStale(timeoutMs, maxAttempts = null) {
       const seconds = Math.ceil(timeoutMs / 1000);
+      if (maxAttempts !== null) {
+        const [again] = await pool.query(
+          `UPDATE weekly_reports SET locked_at = NULL, locked_by = NULL, stage = 'QUEUED', slides_total = NULL, slides_done = 0
+            WHERE status = 'PROCESSING' AND deleted_at IS NULL AND locked_at IS NOT NULL AND locked_at < (UTC_TIMESTAMP() - INTERVAL ? SECOND)
+              AND locked_by <> 'upload' AND source_storage_key <> '' AND attempts < ?`,
+          [seconds, maxAttempts],
+        );
+        if (again.affectedRows) log.warn("queued interrupted report(s) again", { count: again.affectedRows, maxAttempts });
+      }
       const [res] = await pool.query(
         `UPDATE weekly_reports
             SET status = 'FAILED', error_code = 'PROCESSING_TIMEOUT', error_detail = 'Processing did not finish in time.',

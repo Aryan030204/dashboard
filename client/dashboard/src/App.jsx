@@ -14,21 +14,25 @@ import { AppProvider } from "@shopify/polaris";
 import enTranslations from "@shopify/polaris/locales/en.json";
 import {
   ThemeProvider,
-  createTheme,
   CssBaseline,
   Box,
   Stack,
   IconButton,
   Tooltip,
   Typography,
+  Button,
   useMediaQuery,
 } from "@mui/material";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
-import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import Header from "./components/Header.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import LayoutPanelsIcon from "./components/ui/LayoutPanelsIcon.jsx";
 import SidebarToggle from "./components/ui/SidebarToggle.jsx";
+import { createDatumTheme } from "./design/muiTheme.js";
+import { applyPalette } from "./design/applyPalette.js";
+import { loadStoredPalette, storePalette } from "./design/palettes.js";
+import { warningFor } from "./lib/clientWarning.js";
+import { getPageTitle } from "./config/navigation.js";
 import MaintenanceScreen from "./components/MaintenanceScreen.jsx";
 import DailyInsightBar from "./components/DailyInsightBar.jsx";
 import DailyInsightsEditor from "./components/DailyInsightsEditor.jsx";
@@ -50,6 +54,9 @@ import {
   Wallet,
   Megaphone,
   Presentation,
+  Truck,
+  Tags,
+  MapPin,
 } from "lucide-react";
 
 const MOBILE_NAV_ITEMS = [
@@ -64,12 +71,15 @@ const MOBILE_NAV_ITEMS = [
   { id: "web-vitals", label: "Web Vitals", icon: Gauge },
   { id: "pnl", label: "P&L", icon: Wallet },
   { id: "ads", label: "Ads", icon: Megaphone },
+  { id: "marketplace-history", label: "Marketplace history", icon: Tags },
+  { id: "tier-wise", label: "Tier-Wise Data", icon: MapPin },
   { id: "health-monitor", label: "Health Monitor", icon: HeartPulse },
   { id: "alerts", label: "Alerts", icon: Bell },
   { id: "requests", label: "Requests", icon: ClipboardList },
   { id: "weekly-reports", label: "Weekly Reports", icon: Presentation },
+  { id: "ndd-sla", label: "NDD / SLA", icon: Truck },
   { id: "tenant-setup", label: "Tenant Setup", icon: Store },
-  { id: "client-settings", label: "Client Side Settings", icon: Settings },
+  { id: "settings", label: "Settings", icon: Settings },
   //  { id: "notifications-log", label: "Logs", icon: Bell },
   { id: "access", label: "Access", icon: ShieldCheck },
   { id: "traffic-split-config", label: "Traffic Config", icon: Table2 },
@@ -88,14 +98,17 @@ const TAB_ROUTE_MAP = {
   "web-vitals": "/web-vitals",
   pnl: "/pnl",
   ads: "/ads",
+  "marketplace-history": "/marketplace-history",
+  "tier-wise": "/tier-wise",
   "health-monitor": "/health-monitor",
   alerts: "/alerts",
   requests: "/requests",
   "weekly-reports": "/weekly-reports",
+  "ndd-sla": "/ndd-sla-reports",
   access: "/access-control",
   "traffic-split-config": "/configurations",
   "tenant-setup": "/tenant-setup",
-  "client-settings": "/client-settings",
+  settings: "/settings",
 };
 
 const ROUTE_TAB_MAP = Object.fromEntries(
@@ -169,7 +182,7 @@ import {
   setUtm,
   setSalesChannel,
   setDeviceType,
-  setDiscountCodes,
+  setDiscountCode,
   setCity,
   setProductType,
 } from "./state/slices/filterSlice.js";
@@ -198,6 +211,9 @@ import WebVitalsRouteContainer from "./routes/WebVitalsRouteContainer.jsx";
 import PnlRouteContainer from "./routes/PnlRouteContainer.jsx";
 import AdsRouteContainer from "./routes/AdsRouteContainer.jsx";
 import WeeklyReportsRouteContainer from "./routes/WeeklyReportsRouteContainer.jsx";
+import NddSlaRouteContainer from "./routes/NddSlaRouteContainer.jsx";
+import MarketplaceHistoryRouteContainer from "./routes/MarketplaceHistoryRouteContainer.jsx";
+import TierWiseRouteContainer from "./routes/TierWiseRouteContainer.jsx";
 const MobileFilterDrawer = lazy(
   () => import("./components/MobileFilterDrawer.jsx"),
 );
@@ -208,6 +224,7 @@ const AuthorBrandSelector = lazy(
   () => import("./components/AuthorBrandSelector.jsx"),
 );
 const Footer = lazy(() => import("./components/Footer.jsx"));
+const SettingsPage = lazy(() => import("./pages/Settings/SettingsPage.jsx"));
 
 function formatDate(dt) {
   return dt ? dayjs(dt).format("YYYY-MM-DD") : undefined;
@@ -242,7 +259,7 @@ export default function App() {
     loginStatus,
     loginError,
     maintenanceMode,
-    dashboardBannerEnabled,
+    clientSettings,
   } = useAppSelector((state) => state.auth);
   const {
     range,
@@ -252,7 +269,7 @@ export default function App() {
     activeMetric,
     productSelection,
     utm,
-    discountCodes,
+    discountCode,
     salesChannel,
     deviceType,
     city,
@@ -371,6 +388,10 @@ export default function App() {
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false); // Valid New State
   const [darkMode, setDarkMode] = useState(loadInitialThemeMode);
+  const [savedMode, setSavedMode] = useState(loadInitialThemeMode);
+  // The colour palette is a per-browser preference (Settings), kept in localStorage.
+  const [palette, setPalette] = useState(loadStoredPalette);
+  const [savedPalette, setSavedPalette] = useState(loadStoredPalette);
   const [isScrolled, setIsScrolled] = useState(false);
   const [productOptions, setProductOptions] = useState([
     DEFAULT_PRODUCT_OPTION,
@@ -443,6 +464,10 @@ export default function App() {
   };
 
   // Keep a data attribute on the body so global CSS (e.g., Polaris overrides) can react to theme changes.
+  useEffect(() => {
+    applyPalette(darkMode, palette);
+  }, [darkMode, palette]);
+
   useEffect(() => {
     document.body.dataset.theme = darkMode;
     if (darkMode === "dark") {
@@ -606,6 +631,8 @@ export default function App() {
     "multiselectable_kpi_cards",
   );
 
+  const canAccessDashboard = hasPermission("dashboard_panel");
+
   const canAccessInventoryPanel = useMemo(() => {
     if (isAuthor) return true;
     return hasPermission("inventory_panel");
@@ -671,6 +698,16 @@ export default function App() {
     return hasPermission("ads_panel");
   }, [hasPermission, isAuthor]);
 
+  const canAccessMarketplacePanel = useMemo(() => {
+    if (isAuthor) return true;
+    return hasPermission("marketplace_panel");
+  }, [hasPermission, isAuthor]);
+
+  const canAccessTierWisePanel = useMemo(() => {
+    if (isAuthor) return true;
+    return hasPermission("tier_wise_panel");
+  }, [hasPermission, isAuthor]);
+
   // Managing (upload/publish/delete) is backend-enforced to elevated roles;
   // everyone else with this permission only gets the viewer.
   const canAccessWeeklyReportsPanel = useMemo(() => {
@@ -678,15 +715,23 @@ export default function App() {
     return hasPermission("weekly_report_preview");
   }, [hasPermission, isAuthor]);
 
-  const defaultLandingTab = useMemo(() => {
-    if (isAuthor) return "overall-snapshot";
-    return canAccessOverallSnapshotPanel ? "overall-snapshot" : "dashboard";
-  }, [canAccessOverallSnapshotPanel, isAuthor]);
+  // Read-only NDD / SLA snapshots (+ CSV export). Re-running a report is backend-enforced to elevated roles.
+  const canAccessNddSlaPanel = useMemo(() => {
+    if (isAuthor) return true;
+    return hasPermission("ndd_sla_panel");
+  }, [hasPermission, isAuthor]);
+
+  // Manual upload of the GoKwik + EasyCom files (backend-enforced as well).
+  const canUploadNddSla = useMemo(() => {
+    if (isAuthor) return true;
+    return hasPermission("ndd_sla_upload");
+  }, [hasPermission, isAuthor]);
 
   const accessibleTabs = useMemo(() => {
     if (isAuthor) return null;
-    const tabs = ["dashboard"];
-    if (canAccessOverallSnapshotPanel) tabs.unshift("overall-snapshot");
+    const tabs = [];
+    if (canAccessOverallSnapshotPanel) tabs.push("overall-snapshot");
+    if (canAccessDashboard) tabs.push("dashboard");
     if (canAccessSessionAnalyticsPanel) tabs.push("session-analytics");
     if (canAccessDailyFunnelPanel) tabs.push("daily-funnel");
     if (canAccessIntentFunnelPanel) tabs.push("intent-funnel");
@@ -698,8 +743,14 @@ export default function App() {
     if (canAccessAdsPanel) tabs.push("ads");
     if (canAccessHealthMonitorPanel) tabs.push("health-monitor");
     if (canAccessWeeklyReportsPanel) tabs.push("weekly-reports");
+    if (canAccessNddSlaPanel) tabs.push("ndd-sla");
+    if (canAccessMarketplacePanel) tabs.push("marketplace-history");
+    if (canAccessTierWisePanel) tabs.push("tier-wise");
+    // Everyone has Settings; it is not a panel that was granted, so the checks below leave it out.
+    tabs.push("settings");
     return tabs;
   }, [
+    canAccessDashboard,
     canAccessOverallSnapshotPanel,
     canAccessDailyFunnelPanel,
     canAccessIntentFunnelPanel,
@@ -712,15 +763,29 @@ export default function App() {
     canAccessAdsPanel,
     canAccessHealthMonitorPanel,
     canAccessWeeklyReportsPanel,
+    canAccessNddSlaPanel,
+    canAccessMarketplacePanel,
+    canAccessTierWisePanel,
     isAuthor,
   ]);
 
+  // Where someone is sent on "/" or away from a tab they may not open: the first panel they have.
+  // The panels this user was granted (everything but Settings).
+  const panelTabs = useMemo(
+    () => (accessibleTabs ? accessibleTabs.filter((tab) => tab !== "settings") : null),
+    [accessibleTabs],
+  );
+  const defaultLandingTab = useMemo(() => {
+    if (isAuthor) return "overall-snapshot";
+    return panelTabs[0] || "dashboard";
+  }, [panelTabs, isAuthor]);
+
   useEffect(() => {
     if (!initialized) return;
-    if (authorTab === "overall-snapshot" && !canAccessOverallSnapshotPanel) {
+    if (authorTab === "overall-snapshot" && !canAccessOverallSnapshotPanel && defaultLandingTab !== "overall-snapshot") {
       navigate(
         {
-          pathname: TAB_ROUTE_MAP.dashboard,
+          pathname: TAB_ROUTE_MAP[defaultLandingTab],
           search: sanitizedSearch,
         },
         { replace: true },
@@ -827,6 +892,36 @@ export default function App() {
       );
       return;
     }
+    if (authorTab === "ndd-sla" && !canAccessNddSlaPanel) {
+      navigate(
+        {
+          pathname: TAB_ROUTE_MAP[defaultLandingTab],
+          search: sanitizedSearch,
+        },
+        { replace: true },
+      );
+      return;
+    }
+    if (authorTab === "tier-wise" && !canAccessTierWisePanel) {
+      navigate(
+        {
+          pathname: TAB_ROUTE_MAP[defaultLandingTab],
+          search: sanitizedSearch,
+        },
+        { replace: true },
+      );
+      return;
+    }
+    if (authorTab === "marketplace-history" && !canAccessMarketplacePanel) {
+      navigate(
+        {
+          pathname: TAB_ROUTE_MAP[defaultLandingTab],
+          search: sanitizedSearch,
+        },
+        { replace: true },
+      );
+      return;
+    }
     if (authorTab === "health-monitor" && !canAccessHealthMonitorPanel) {
       navigate(
         {
@@ -851,13 +946,17 @@ export default function App() {
     canAccessAdsPanel,
     canAccessHealthMonitorPanel,
     canAccessWeeklyReportsPanel,
+    canAccessNddSlaPanel,
+    canAccessMarketplacePanel,
+    canAccessTierWisePanel,
     initialized,
     location.search,
     sanitizedSearch,
     navigate,
   ]);
 
-  const showSidebar = isAuthor || (accessibleTabs && accessibleTabs.length > 1);
+  // Also with a single panel: the sidebar carries the Datum logo.
+  const showSidebar = isAuthor || panelTabs.length > 0;
 
   // Derived arrays/labels for product multi-select used directly by child components
   const selectedProductIds = useMemo(() => {
@@ -928,7 +1027,7 @@ export default function App() {
     () => Array.isArray(city) && city.length > 0,
     [city],
   );
-  const hasActiveDiscountFilter = Array.isArray(discountCodes) && discountCodes.length > 0;
+  const hasActiveDiscountFilter = !!discountCode;
   const hasActiveProductTypeFilter = useMemo(
     () => Array.isArray(productType) && productType.length > 0,
     [productType],
@@ -1008,9 +1107,7 @@ export default function App() {
     if (utm?.campaign) base.utm_campaign = utm.campaign;
     if (utm?.term) base.utm_term = utm.term;
     if (utm?.content) base.utm_content = utm.content;
-    if (Array.isArray(discountCodes) && discountCodes.length > 0) {
-      base.discount_code = discountCodes;
-    }
+    if (discountCode) base.discount_code = discountCode;
 
     // Arrays allowed here
     if (salesChannel) base.sales_channel = salesChannel;
@@ -1049,7 +1146,7 @@ export default function App() {
     productSelection,
     hasPermission,
     utm,
-    discountCodes,
+    discountCode,
     salesChannel,
     deviceType,
     city,
@@ -1119,6 +1216,8 @@ export default function App() {
         dispatch(setBrand(normalized));
       }
 
+      // Picking a brand on the snapshot opens its Dashboard, for those who have it.
+      if (!canAccessDashboard) return;
       navigate(
         {
           pathname: TAB_ROUTE_MAP.dashboard,
@@ -1128,6 +1227,7 @@ export default function App() {
       );
     },
     [
+      canAccessDashboard,
       currentRouteTab,
       dispatch,
       handleAuthorBrandChange,
@@ -1307,7 +1407,8 @@ export default function App() {
     if (
       initialized &&
       !isAuthor &&
-      (!accessibleTabs || !accessibleTabs.includes(authorTab))
+      panelTabs.length > 0 &&
+      !accessibleTabs.includes(authorTab)
     ) {
       navigate(
         {
@@ -1335,6 +1436,7 @@ export default function App() {
     defaultLandingTab,
     authorTab,
     accessibleTabs,
+    panelTabs,
     sanitizedSearch,
     navigate,
   ]);
@@ -1347,7 +1449,11 @@ export default function App() {
       authorTab === "pnl" ||
       authorTab === "ads" ||
       authorTab === "health-monitor" ||
-      authorTab === "weekly-reports"
+      authorTab === "weekly-reports" ||
+      authorTab === "ndd-sla" ||
+      authorTab === "marketplace-history" ||
+      authorTab === "tier-wise" ||
+      authorTab === "settings"
     ) {
       setProductOptions([DEFAULT_PRODUCT_OPTION]);
       setProductSelection(DEFAULT_PRODUCT_OPTION);
@@ -1522,7 +1628,7 @@ export default function App() {
           (entry) => !CI_TREND_METRICS.has(entry),
         );
       }
-      if (hasActiveDiscountFilter) {
+      if (discountCode) {
         allowedMetrics = allowedMetrics.filter((entry) =>
           DISCOUNT_ALLOWED_TREND_METRICS.has(entry),
         );
@@ -1530,7 +1636,7 @@ export default function App() {
 
       const fallbackMetric =
         nextSelection.activeMetric &&
-        (!hasActiveDiscountFilter ||
+        (!discountCode ||
           DISCOUNT_ALLOWED_TREND_METRICS.has(nextSelection.activeMetric)) &&
         (hasPermission("ci_events") ||
           !CI_TREND_METRICS.has(nextSelection.activeMetric))
@@ -1550,7 +1656,7 @@ export default function App() {
       activeMetric,
       canMultiSelectableKpiCards,
       dispatch,
-      hasActiveDiscountFilter,
+      discountCode,
       hasPermission,
       selectedMetrics,
     ],
@@ -1559,22 +1665,9 @@ export default function App() {
   const handleRangeChange = useCallback(
     (nextRange) => {
       if (!Array.isArray(nextRange)) return;
-      // Discount partials are cached per date range on the backend; a range
-      // change invalidates the current selection, so clear it and let the user
-      // re-add codes against the new range.
-      const sameDay = (a, b) => {
-        const da = dayjs(a);
-        const db = dayjs(b);
-        return da.isValid() && db.isValid() && da.isSame(db, "day");
-      };
-      const rangeChanged =
-        !sameDay(nextRange[0], range?.[0]) || !sameDay(nextRange[1], range?.[1]);
-      if (rangeChanged && discountCodes.length > 0) {
-        dispatch(setDiscountCodes([]));
-      }
       dispatch(setRange(nextRange));
     },
-    [dispatch, range, discountCodes],
+    [dispatch],
   );
 
   const handleProductChange = useCallback(
@@ -1591,7 +1684,7 @@ export default function App() {
         );
       }
       dispatch(setProductSelection(value || DEFAULT_PRODUCT_OPTION));
-      dispatch(setDiscountCodes([]));
+      dispatch(setDiscountCode(""));
     },
     [canSyncProductUtmFilters, dispatch, hasActiveUtmFilter],
   );
@@ -1602,7 +1695,7 @@ export default function App() {
         dispatch(setProductSelection(DEFAULT_PRODUCT_OPTION));
       }
       dispatch(setUtm(val));
-      dispatch(setDiscountCodes([]));
+      dispatch(setDiscountCode(""));
     },
     [canSyncProductUtmFilters, dispatch, hasActiveProductFilter],
   );
@@ -1610,7 +1703,7 @@ export default function App() {
   const handleSalesChannelChange = useCallback(
     (val) => {
       dispatch(setSalesChannel(val));
-      dispatch(setDiscountCodes([]));
+      dispatch(setDiscountCode(""));
     },
     [dispatch],
   );
@@ -1618,7 +1711,7 @@ export default function App() {
   const handleDeviceTypeChange = useCallback(
     (val) => {
       dispatch(setDeviceType(val));
-      dispatch(setDiscountCodes([]));
+      dispatch(setDiscountCode(""));
     },
     [dispatch],
   );
@@ -1633,16 +1726,16 @@ export default function App() {
   const handleProductTypeChange = useCallback(
     (val) => {
       dispatch(setProductType(val));
-      dispatch(setDiscountCodes([]));
+      dispatch(setDiscountCode(""));
     },
     [dispatch],
   );
 
-  const handleDiscountCodesChange = useCallback(
+  const handleDiscountCodeChange = useCallback(
     (val) => {
-      const next = Array.isArray(val) ? val : val ? [val] : [];
-      dispatch(setDiscountCodes(next));
-      if (next.length > 0) {
+      const next = val || "";
+      dispatch(setDiscountCode(next));
+      if (next) {
         dispatch(setProductSelection(DEFAULT_PRODUCT_OPTION));
         dispatch(setUtm({ source: [], medium: [], campaign: [], term: [], content: [] }));
         dispatch(setSalesChannel([]));
@@ -1698,17 +1791,17 @@ export default function App() {
     );
   }, [authorTab, sanitizedSearch, navigate]);
 
+  // The header toggle keeps its choice at once.
   const handleToggleDarkMode = useCallback(() => {
-    setDarkMode((prev) => {
-      const next = prev === "light" ? "dark" : "light";
-      try {
-        localStorage.setItem(THEME_MODE_KEY, next);
-      } catch {
-        // Ignore storage write errors
-      }
-      return next;
-    });
-  }, []);
+    const next = darkMode === "light" ? "dark" : "light";
+    setDarkMode(next);
+    setSavedMode(next);
+    try {
+      localStorage.setItem(THEME_MODE_KEY, next);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [darkMode]);
 
   // Wrapper to prevent skeleton flash on refresh
   const handleFunnelData = useCallback((newData) => {
@@ -1735,104 +1828,38 @@ export default function App() {
     dashboardRouteActionsRef.current?.downloadSnapshot?.();
   }, []);
 
-  const glassStyles = useMemo(
-    () => ({
-      backdropFilter: "blur(12px)",
-      backgroundColor:
-        darkMode === "dark"
-          ? "rgba(255, 255, 255, 0.08)"
-          : "rgba(255, 255, 255, 0.7)",
-      border: "1px solid",
-      borderColor:
-        darkMode === "dark"
-          ? "rgba(255, 255, 255, 0.15)"
-          : "rgba(0, 0, 0, 0.05)",
-    }),
-    [darkMode],
-  );
-
-  const depthShadows = useMemo(
-    () => ({
-      boxShadow:
-        darkMode === "dark"
-          ? "0 20px 40px rgba(0, 0, 0, 0.6), inset 1px 1px 0px 0px rgba(255, 255, 255, 0.15)"
-          : "0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05), inset 1px 1px 0px 0px rgba(255, 255, 255, 0.5)",
-    }),
-    [darkMode],
-  );
-
-  const theme = useMemo(
-    () =>
-      createTheme({
-        palette: {
-          mode: darkMode,
-          ...(darkMode === "light"
-            ? {
-                primary: { main: "#0b6bcb" },
-                background: { default: "#FDFDFD", paper: "#ffffff" },
-              }
-            : {
-                primary: { main: "#5ba3e0" },
-                background: { default: "#000000", paper: "#1a1a1a" },
-                text: {
-                  primary: "#f0f0f0",
-                  secondary: "#c0c0c0",
-                  disabled: "#808080",
-                },
-                divider: "#404040",
-              }),
-        },
-        shape: { borderRadius: 12 },
-        components: {
-          MuiCard: {
-            styleOverrides: {
-              root: {
-                borderRadius: 16,
-                transition: "transform 0.2s ease, box-shadow 0.2s ease",
-                ...glassStyles,
-                ...depthShadows,
-                backgroundImage: "none",
-                "&:hover": {
-                  transform: "translateY(-4px)",
-                  boxShadow:
-                    darkMode === "dark"
-                      ? "0 30px 60px rgba(0, 0, 0, 0.8), inset 1px 1px 0px 0px rgba(255, 255, 255, 0.25)"
-                      : "0 20px 25px -5px rgba(0, 0, 0, 0.15), 0 10px 10px -5px rgba(0, 0, 0, 0.08)",
-                },
-              },
-            },
-          },
-          MuiPaper: {
-            styleOverrides: {
-              root: {
-                backgroundImage: "none",
-                ...(darkMode === "dark"
-                  ? {
-                      backgroundColor: "rgba(65, 65, 65, 0.15)",
-                      backdropFilter: "blur(12px)",
-                      border: "1px solid rgba(255, 255, 255, 0.1)",
-                    }
-                  : {}),
-              },
-            },
-          },
-        },
-      }),
-    [darkMode, depthShadows, glassStyles],
-  );
+  // Visual theme: built from the Datum design tokens (src/design). Presentation only.
+  const theme = useMemo(() => createDatumTheme(darkMode, palette), [darkMode, palette]);
 
   // Light-only theme for sign-in page
-  const lightTheme = useMemo(
-    () =>
-      createTheme({
-        palette: {
-          mode: "light",
-          primary: { main: "#0b6bcb" },
-          background: { default: "#FDFDFD", paper: "#ffffff" },
-        },
-        shape: { borderRadius: 12 },
-      }),
-    [],
+  const lightTheme = useMemo(() => createDatumTheme("light", palette), [palette]);
+
+  // Settings: a palette or mode choice only previews; Save keeps it, Discard (or leaving the page) restores the saved look.
+  const handleAppearanceSave = useCallback(() => {
+    storePalette(palette);
+    setSavedPalette(palette);
+    try {
+      localStorage.setItem(THEME_MODE_KEY, darkMode);
+    } catch {
+      // Ignore storage write errors
+    }
+    setSavedMode(darkMode);
+  }, [palette, darkMode]);
+  const handleAppearanceRevert = useCallback(() => {
+    setPalette(savedPalette);
+    setDarkMode(savedMode);
+  }, [savedPalette, savedMode]);
+  // An unsaved preview ends as soon as the user leaves Settings.
+  useEffect(() => {
+    if (authorTab === "settings") return;
+    setPalette(savedPalette);
+    setDarkMode(savedMode);
+  }, [authorTab, savedPalette, savedMode]);
+
+  // The client warning for this brand's users, shown in the header on every page.
+  const headerWarning = useMemo(
+    () => warningFor(clientSettings, activeBrandKey, isAuthor),
+    [clientSettings, activeBrandKey, isAuthor],
   );
 
   // Persist when range changes
@@ -1863,14 +1890,11 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(
-        "pts_discount_filter_v1",
-        JSON.stringify(Array.isArray(discountCodes) ? discountCodes : []),
-      );
+      localStorage.setItem("pts_discount_filter_v1", JSON.stringify(discountCode || ""));
     } catch {
       // Ignore
     }
-  }, [discountCodes]);
+  }, [discountCode]);
 
   useEffect(() => {
     if (!canMultiSelectableKpiCards && selectedMetrics.length > 0) {
@@ -1941,7 +1965,7 @@ export default function App() {
 
   useEffect(() => {
     if (
-      hasActiveDiscountFilter &&
+      discountCode &&
       selectedMetrics.some((metric) => !DISCOUNT_ALLOWED_TREND_METRICS.has(metric))
     ) {
       const nextSelection = sanitizeTrendMetricSelection(
@@ -1965,13 +1989,13 @@ export default function App() {
         ),
       );
     }
-  }, [activeMetric, hasActiveDiscountFilter, dispatch, selectedMetrics]);
+  }, [activeMetric, discountCode, dispatch, selectedMetrics]);
 
   useEffect(() => {
-    if (!isAuthor && !hasPermission("discount_filter") && hasActiveDiscountFilter) {
-      dispatch(setDiscountCodes([]));
+    if (!isAuthor && !hasPermission("discount_filter") && discountCode) {
+      dispatch(setDiscountCode(""));
     }
-  }, [isAuthor, hasPermission, hasActiveDiscountFilter, dispatch]);
+  }, [isAuthor, hasPermission, discountCode, dispatch]);
 
   // Centralized UTM clearing for > 30 days
   useEffect(() => {
@@ -2028,7 +2052,11 @@ export default function App() {
       authorTab === "pnl" ||
       authorTab === "ads" ||
       authorTab === "health-monitor" ||
-      authorTab === "weekly-reports"
+      authorTab === "weekly-reports" ||
+      authorTab === "ndd-sla" ||
+      authorTab === "marketplace-history" ||
+      authorTab === "tier-wise" ||
+      authorTab === "settings"
     ) {
       return;
     }
@@ -2252,6 +2280,32 @@ export default function App() {
     );
   }
 
+  // Nothing granted for this brand: say so, rather than showing a page they have no access to.
+  if (!isAuthor && panelTabs.length === 0) {
+    return (
+      <ThemeProvider theme={theme}>
+        <CssBaseline />
+        <Stack spacing={2} alignItems="center" justifyContent="center" sx={{ minHeight: "100svh", px: 2, textAlign: "center" }}>
+          <Typography variant="h6">No panels assigned</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Your account has no panel access{activeBrandKey ? ` for ${activeBrandKey}` : ""}. Ask an admin to grant it.
+          </Typography>
+          {viewerBrands.length > 1 && (
+            <AuthorBrandSelector
+              brands={viewerBrands.map((key) => ({ key }))}
+              value={activeBrandKey}
+              loading={false}
+              onChange={(val) => dispatch(setBrand((val || "").toString().trim().toUpperCase()))}
+            />
+          )}
+          <Button variant="outlined" onClick={handleLogout}>
+            Log out
+          </Button>
+        </Stack>
+      </ThemeProvider>
+    );
+  }
+
   // Unified layout for both author and viewer roles
   const hasBrand = Boolean((activeBrandKey || "").trim());
   const brandsForSelector = isAuthor
@@ -2261,6 +2315,8 @@ export default function App() {
     ? authorBrands.length > 0
     : viewerBrands.length > 1;
   const activeRouteContent = (() => {
+    // A tab they may not open renders nothing while the redirect above takes effect.
+    if (!isAuthor && !accessibleTabs.includes(authorTab)) return null;
     switch (authorTab) {
       case "overall-snapshot":
         return (
@@ -2382,6 +2438,28 @@ export default function App() {
             isManager={isAuthor}
           />
         );
+      case "ndd-sla":
+        return (
+          <NddSlaRouteContainer
+            hasBrand={hasBrand}
+            activeBrandKey={activeBrandKey}
+            isManager={isAuthor}
+            canUpload={canUploadNddSla}
+          />
+        );
+      case "tier-wise":
+        return (
+          <TierWiseRouteContainer
+            hasBrand={hasBrand}
+            activeBrandKey={activeBrandKey}
+            start={start}
+            end={end}
+          />
+        );
+      case "marketplace-history":
+        return (
+          <MarketplaceHistoryRouteContainer hasBrand={hasBrand} activeBrandKey={activeBrandKey} />
+        );
       case "session-analytics":
         return (
           <SessionAnalyticsRouteContainer
@@ -2414,7 +2492,6 @@ export default function App() {
       case "access":
       case "notifications-log":
       case "tenant-setup":
-      case "client-settings":
       case "traffic-split-config":
         return (
           <AdminRouteContainer
@@ -2429,6 +2506,23 @@ export default function App() {
             trafficSplitRules={trafficSplitRules}
             setTrafficSplitRules={setTrafficSplitRules}
           />
+        );
+      case "settings":
+        return (
+          <Suspense fallback={null}>
+            <SettingsPage
+              isAuthor={isAuthor}
+              authorBrands={authorBrands}
+              palette={palette}
+              savedPalette={savedPalette}
+              onPalettePreview={setPalette}
+              darkMode={darkMode}
+              savedMode={savedMode}
+              onModePreview={setDarkMode}
+              onSaveAppearance={handleAppearanceSave}
+              onRevertAppearance={handleAppearanceRevert}
+            />
+          </Suspense>
         );
       default:
         return null;
@@ -2450,7 +2544,7 @@ export default function App() {
             bgcolor: "background.default",
           }}
         >
-          {/* Sidebar Navigation - for authors OR viewers with multiple tabs */}
+          {/* Sidebar Navigation - for authors and viewers with at least one panel */}
           {showSidebar && (
             <Sidebar
               open={isMobile ? sidebarOpen : desktopSidebarOpen}
@@ -2465,6 +2559,7 @@ export default function App() {
               user={user}
               onLogout={handleLogout}
               allowedTabs={accessibleTabs}
+              brandKey={activeBrandKey}
             />
           )}
 
@@ -2516,12 +2611,9 @@ export default function App() {
                 position: { xs: "sticky", md: "static" },
                 top: 0,
                 zIndex: (theme) => theme.zIndex.appBar,
-                bgcolor: darkMode === "dark" ? "#000000" : "#FDFDFD",
+                bgcolor: "background.default",
                 borderBottom: isScrolled ? { xs: 1, md: 0 } : 0,
-                borderColor:
-                  darkMode === "dark"
-                    ? "rgba(255,255,255,0.1)"
-                    : "rgba(0,0,0,0.08)",
+                borderColor: "divider",
                 transition: "all 0.3s ease",
                 pl:
                   showSidebar && !isMobile && !desktopSidebarOpen ? "56px" : 0,
@@ -2537,6 +2629,8 @@ export default function App() {
                 darkMode={darkMode === "dark"}
                 onToggleDarkMode={handleToggleDarkMode}
                 brandKey={activeBrandKey}
+                pageTitle={getPageTitle(authorTab)}
+                warning={headerWarning}
                 showFilterButton={
                   showSidebar ||
                   hasPermission("product_filter") ||
@@ -2560,15 +2654,15 @@ export default function App() {
               {/* Non-Sticky Sub-Header (MobileTopBar etc) */}
               <Box
                 sx={{
-                  bgcolor: darkMode === "dark" ? "#000000" : "#FDFDFD",
+                  bgcolor: "background.default",
                   pb: 0,
                 }}
               >
               <Box
                 sx={{
                   px: { xs: 1.5, sm: 2.5, md: 4 },
-                  pt: 0,
-                  maxWidth: 1200,
+                  pt: { xs: 0, md: 2.5 },
+                  maxWidth: 1320,
                   mx: "auto",
                   width: "100%",
                   display: "flex",
@@ -2651,8 +2745,8 @@ export default function App() {
                         city={city}
                         onCityChange={handleCityChange}
                         cityDisabled={cityDisabled}
-                        discountCodes={discountCodes}
-                        onDiscountCodesChange={handleDiscountCodesChange}
+                        discountCode={discountCode}
+                        onDiscountCodeChange={handleDiscountCodeChange}
                         discountDisabled={discountDisabled}
                         productType={productType}
                         onProductTypeChange={handleProductTypeChange}
@@ -2669,33 +2763,11 @@ export default function App() {
                         utmOptions={utmOptions}
                         dataRestrictionConfig={dataRestrictionConfig}
                         onDownload={handleDashboardDownloadSnapshot}
-                        children={
-                          canCustomizeDashboardLayout ? (
-                            <Tooltip title="Customize Layout">
-                              <IconButton
-                                size="small"
-                                onClick={(event) => {
-                                  event.preventDefault();
-                                  event.stopPropagation();
-                                  handleOpenDashboardLayoutEditor();
-                                }}
-                                sx={{
-                                  width: 32,
-                                  height: 32,
-                                  borderRadius: "10px",
-                                  color: "text.secondary",
-                                }}
-                              >
-                                <LayoutPanelsIcon size={16} />
-                              </IconButton>
-                            </Tooltip>
-                          ) : null
-                        }
                       />
                     </Box>
                   )}
 
-                  {authorTab === "intent-funnel" && hasBrand && (
+                  {(authorTab === "intent-funnel" || authorTab === "tier-wise") && hasBrand && (
                     <Box
                       sx={{
                         mb: { xs: 0.5, md: 1 },
@@ -2727,6 +2799,7 @@ export default function App() {
                     authorTab !== "tenant-setup" &&
                     authorTab !== "requests" &&
                     authorTab !== "web-vitals" &&
+                    authorTab !== "settings" &&
                     (isAuthor || showMultipleBrands) && (
                       <Box sx={{ mb: 1 }}>
                         <AuthorBrandSelector
@@ -2785,8 +2858,8 @@ export default function App() {
                       city={city}
                       onCityChange={handleCityChange}
                         cityDisabled={cityDisabled}
-                      discountCodes={discountCodes}
-                      onDiscountCodesChange={handleDiscountCodesChange}
+                      discountCode={discountCode}
+                      onDiscountCodeChange={handleDiscountCodeChange}
                         discountDisabled={discountDisabled}
                       showUtmFilter={hasPermission("utm_filter")}
                       showSalesChannel={hasPermission("sales_channel_filter")}
@@ -2831,8 +2904,8 @@ export default function App() {
                   city={city}
                   onCityChange={handleCityChange}
                         cityDisabled={cityDisabled}
-                  discountCodes={discountCodes}
-                  onDiscountCodesChange={handleDiscountCodesChange}
+                  discountCode={discountCode}
+                  onDiscountCodeChange={handleDiscountCodeChange}
                         discountDisabled={discountDisabled}
                   showDiscountFilter={hasPermission("discount_filter")}
                   divisionProductType={productType}
@@ -2854,7 +2927,7 @@ export default function App() {
                 <Box
                   sx={{
                     width: "100%",
-                    maxWidth: 1200,
+                    maxWidth: 1320,
                     mx: "auto",
                     px: { xs: 1.5, sm: 2.5, md: 4 },
                     pt: { xs: 1, md: 1.5 },
@@ -2884,52 +2957,12 @@ export default function App() {
               )}
 
               {authorTab === "dashboard" &&
-                !isAuthor &&
-                dashboardBannerEnabled && (
-                <Box
-                  sx={{
-                    width: "100%",
-                    maxWidth: 1200,
-                    mx: "auto",
-                    px: { xs: 1.5, sm: 2.5, md: 4 },
-                    pt: { xs: 1, md: 1.5 },
-                  }}
-                >
-                  <Stack
-                    direction="row"
-                    alignItems="center"
-                    spacing={1}
-                    sx={{
-                      px: 1.5,
-                      py: 0.75,
-                      borderRadius: "10px",
-                      border: "1px solid",
-                      borderColor: darkMode === "dark"
-                        ? "rgba(255,171,64,0.4)"
-                        : "rgba(237,108,2,0.35)",
-                      bgcolor: darkMode === "dark"
-                        ? "rgba(255,171,64,0.08)"
-                        : "rgba(237,108,2,0.06)",
-                    }}
-                  >
-                    <WarningAmberIcon
-                      fontSize="small"
-                      sx={{ color: "warning.main", flexShrink: 0 }}
-                    />
-                    <Typography variant="caption" color="text.secondary">
-                      Datum is facing some issues, data may have some discrepancies.
-                    </Typography>
-                  </Stack>
-                </Box>
-              )}
-
-              {authorTab === "dashboard" &&
                 hasBrand &&
                 hasActiveProductTypeFilter && (
                 <Box
                   sx={{
                     width: "100%",
-                    maxWidth: 1200,
+                    maxWidth: 1320,
                     mx: "auto",
                     px: { xs: 1.5, sm: 2.5, md: 4 },
                     pt: { xs: 1, md: 1.5 },
@@ -2968,7 +3001,7 @@ export default function App() {
                 sx={{
                   flex: 1,
                   width: "100%",
-                  maxWidth: 1200,
+                  maxWidth: 1320,
                   mx: "auto",
                   px: { xs: 1.5, sm: 2.5, md: 4 },
                   py: { xs: 1, md: 2 },

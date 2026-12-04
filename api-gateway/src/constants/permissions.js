@@ -3,6 +3,7 @@
 // so the two never drift apart.
 const ALL_PERMISSIONS = Object.freeze([
   "all",
+  "dashboard_panel",
   "overall_snapshot",
   "requests_panel",
   "requests_timeline",
@@ -11,6 +12,8 @@ const ALL_PERMISSIONS = Object.freeze([
   "daily_funnel_panel",
   "intent_funnel_panel",
   "weekly_report_preview",
+  "ndd_sla_panel",
+  "ndd_sla_upload",
   "utm_funnel_table",
   "utm_funnel_table:utm_campaign_grain",
   "product_filter",
@@ -53,6 +56,8 @@ const ALL_PERMISSIONS = Object.freeze([
   "web_vitals_panel",
   "pnl_panel",
   "ads_panel",
+  "marketplace_panel",
+  "tier_wise_panel",
 ]);
 
 module.exports = { ALL_PERMISSIONS };

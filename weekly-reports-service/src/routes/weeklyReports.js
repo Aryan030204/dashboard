@@ -102,7 +102,7 @@ function buildWeeklyReportsRouter({ config, repo, storage, audit, logger, sessio
   const log = ensureLogger(logger, "routes");
   sessions = sessions || buildUploadSessions({ config, logger: log.child("sessions") });
   const router = express.Router();
-  const slideCache = buildSlideCache(config.slideCacheMax);
+  const slideCache = buildSlideCache(config.slideCacheMax, config.slideCacheMaxBytes);
   const purger = buildPurger({ repo, storage, logger: log.child("purger") });
   const A = audit.ACTIONS;
 

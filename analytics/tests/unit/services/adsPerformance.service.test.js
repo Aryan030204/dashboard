@@ -103,7 +103,18 @@ describe("adsPerformance.service", () => {
     expect(result.total.change.spend).toBe(100);
     expect(result.total.lpvRate).toBe(40);
     expect(result.channels.google.hasData).toBe(true);
-    expect(result.trend[0]).toEqual({ date: "2026-10-18", metaSpend: 300, googleSpend: 100, platformValue: 500, utmSales: 700 });
+    expect(result.trend[0]).toEqual({
+      date: "2026-10-18",
+      spend: 400,
+      metaSpend: 300,
+      googleSpend: 100,
+      platformValue: 500,
+      utmSales: 700,
+      orders: 0,
+      clicks: 0,
+      impressions: 0,
+    });
+    expect(result.margin).toEqual({ source: null, cogsPct: null, grossMargin: null, breakEvenRoas: null });
     expect(result.coverage).toEqual({ daysInRange: 3, syncedDays: 12, lastSyncedDate: "2026-10-20" });
   });
 
@@ -122,7 +133,8 @@ describe("adsPerformance.service", () => {
     expect(product).toMatchObject({ title: "Deal 5", spend: 500, metaRoas: 3, googleRoas: 5, roas: 3.4, orders: 4 });
     const unattributed = result.products.find((p) => p.unattributed);
     expect(unattributed).toMatchObject({ spend: 500, roas: null, sales: null });
-    expect(result.totals).toEqual({ spend: 1000, attributedSpend: 500, attributedShare: 50 });
+    expect(result.totals).toEqual({ spend: 1000, attributedSpend: 500, attributedShare: 50, withImage: 0, products: 1 });
+    expect(result.hasProductSales).toBe(false);
   });
 
   test("product revenue query binds every placeholder", async () => {
@@ -153,6 +165,133 @@ describe("adsPerformance.service", () => {
     expect(buckets.good.lpvRate).toBe(90);
     expect(buckets.poor.lpvRate).toBe(50);
     expect(result.unmeasuredPages).toBe(1);
+  });
+
+  test("overview filtered to one channel totals only that channel", async () => {
+    const conn = connWith({
+      "GROUP BY channel": [
+        { ...CAMPAIGN, day_count: 3 },
+        { ...CAMPAIGN, channel: "google", spend: "500", day_count: 2 },
+      ],
+      "GROUP BY date, channel": [
+        { date: "2026-10-18", channel: "meta", spend: "300", platform_purchase_value: "0", utm_sales: "700", utm_orders: "2", clicks: "9", impressions: "90" },
+        { date: "2026-10-18", channel: "google", spend: "100", platform_purchase_value: "0", utm_sales: "50", utm_orders: "1", clicks: "1", impressions: "10" },
+      ],
+      "COUNT(DISTINCT date) AS days": [{ days: 3, last_date: "2026-10-20" }],
+    });
+    const result = await service.getOverview({ conn, start: "2026-10-18", end: "2026-10-20", channel: "google" });
+    expect(result.channel).toBe("google");
+    expect(result.total.spend).toBe(500);
+    expect(result.trend).toEqual([
+      { date: "2026-10-18", spend: 100, metaSpend: 0, googleSpend: 100, platformValue: 0, utmSales: 50, orders: 1, clicks: 1, impressions: 10 },
+    ]);
+    expect(result.coverage.daysInRange).toBe(2);
+  });
+
+  test("margin comes from the P&L COGS percentage, net of GST", () => {
+    const margin = service.marginFrom({ cogs: { valueType: "percentage", value: 32 }, gstPct: 18 });
+    expect(margin.costShare).toBeCloseTo(0.32 / 1.18, 6);
+    expect(service.productCost(margin, "1", 2, 1180)).toBeCloseTo(320, 6);
+    expect(service.marginSummary(margin)).toMatchObject({ source: "cogs_pct", cogsPct: 32, breakEvenRoas: 1.37 });
+
+    const perUnit = service.marginFrom({ cogs: { valueType: "flat", value: 9000 }, productCogs: { 7: { cogs: 150 }, 8: { cogs: null } } });
+    expect(perUnit.costShare).toBeNull();
+    expect(service.productCost(perUnit, "7", 3, 999)).toBe(450);
+    expect(service.productCost(perUnit, "8", 3, 999)).toBeNull();
+    expect(service.marginSummary(perUnit, { cost: 400, sales: 1000 })).toMatchObject({ source: "product_cogs", grossMargin: 0.6, breakEvenRoas: 1.67 });
+  });
+
+  test("products use the worker's sales columns, catalog images and P&L costs", async () => {
+    let call = 0;
+    const conn = connWith({
+      ads_product_daily: () => {
+        call += 1;
+        if (call === 1) {
+          return [
+            { product_id: "77", channel: "meta", spend: "400", clicks: "10", impressions: "100", platform_purchase_value: "0", utm_orders: "3", utm_units: "4", utm_sales: "1180", utm_customers: "3", utm_new_customers: "2" },
+            { product_id: "88", channel: "meta", spend: "0", clicks: "0", impressions: "0", platform_purchase_value: "0", utm_orders: "1", utm_units: "1", utm_sales: "300", utm_customers: "1", utm_new_customers: "1" },
+            { product_id: "0", channel: "meta", spend: "100", clicks: "1", impressions: "5", platform_purchase_value: "0", utm_orders: null, utm_units: null, utm_sales: null, utm_customers: null, utm_new_customers: null },
+          ];
+        }
+        return [{ product_id: "77", channel: "meta", spend: "200", clicks: "0", impressions: "0", platform_purchase_value: "0", utm_orders: "1", utm_units: "2", utm_sales: "400", utm_customers: "1", utm_new_customers: "1" }];
+      },
+      ads_product_catalog: [{ product_id: "77", title: "Oud Attar", handle: "oud-attar", product_type: "Attar", image_url: "https://cdn.shopify.com/oud.jpg", image_source: "shopify" }],
+    });
+    const result = await service.getProducts({
+      conn,
+      start: "2026-10-18",
+      end: "2026-10-20",
+      channel: "meta",
+      margin: { cogs: { valueType: "percentage", value: 32 }, gstPct: 18 },
+    });
+    expect(conn.query.mock.calls.some(([sql]) => sql.includes("product_utm_daily"))).toBe(false);
+    const catalogCall = conn.query.mock.calls.find(([sql]) => sql.includes("ads_product_catalog"));
+    expect(catalogCall[1].replacements).toEqual([["77", "88"]]);
+    const oud = result.products.find((p) => p.productId === "77");
+    expect(oud).toMatchObject({
+      title: "Oud Attar",
+      imageUrl: "https://cdn.shopify.com/oud.jpg",
+      productType: "Attar",
+      path: "/products/oud-attar",
+      sales: 1180,
+      units: 4,
+      customers: 3,
+      newCustomers: 2,
+      returningCustomers: 1,
+      roas: 2.95,
+      productCost: 320,
+      grossProfit: 860,
+      netProfit: 460,
+      change: { roas: 47.5, units: 100, sales: 195 },
+    });
+    expect(result.products.find((p) => p.productId === "88")).toMatchObject({ spend: 0, sales: 300, roas: null });
+    expect(result.hasProductSales).toBe(true);
+    expect(result.totals).toMatchObject({ withImage: 1, products: 2 });
+  });
+
+  test("products fall back to product_utm_daily before migration 011", async () => {
+    const conn = connWith({
+      utm_units: () => {
+        throw Object.assign(new Error("Unknown column"), { original: { code: "ER_BAD_FIELD_ERROR" } });
+      },
+      ads_product_daily: [{ product_id: "77", channel: "meta", spend: "400", clicks: "10", impressions: "0", platform_purchase_value: "0" }],
+      product_utm_daily: [{ product_id: "77", meta_sales: "1200", meta_orders: "3", google_sales: "500", google_orders: "1" }],
+    });
+    const result = await service.getProducts({ conn, start: "2026-10-18", end: "2026-10-20", channel: "meta" });
+    expect(result.hasProductSales).toBe(false);
+    expect(result.products[0]).toMatchObject({ productId: "77", sales: 1200, orders: 3, units: null, roas: 3, netProfit: null });
+  });
+
+  test("campaigns carry the previous range and a bucketed ROAS trend", async () => {
+    const conn = connWith({
+      "GROUP BY channel, campaign_id, date": [
+        { channel: "meta", campaign_id: "c1", date: "2026-10-18", spend: "100", utm_sales: "300", platform_purchase_value: "200" },
+        { channel: "meta", campaign_id: "c1", date: "2026-10-20", spend: "50", utm_sales: "0", platform_purchase_value: "75" },
+      ],
+      ads_campaign_daily: (_sql, opts) =>
+        opts.replacements[0] === "2026-10-15"
+          ? [{ channel: "meta", campaign_id: "c1", spend: "500", utm_sales: "1000", utm_orders: "2", platform_purchase_value: "750" }]
+          : [CAMPAIGN],
+    });
+    const result = await service.getCampaigns({ conn, start: "2026-10-18", end: "2026-10-20" });
+    const [campaign] = result.campaigns;
+    expect(campaign.previous).toMatchObject({ spend: 500, shopifyRoas: 2, roas: 1.5 });
+    expect(campaign.trend).toEqual([
+      { spend: 100, utmSales: 300, platformValue: 200 },
+      { spend: 0, utmSales: 0, platformValue: 0 },
+      { spend: 50, utmSales: 0, platformValue: 75 },
+    ]);
+  });
+
+  test("campaign trends bucket long ranges to at most 14 points, latest last", () => {
+    const rows = [
+      { channel: "meta", campaign_id: "c", date: "2026-07-24", spend: "10", utm_sales: "0", platform_purchase_value: "0" },
+      { channel: "meta", campaign_id: "c", date: "2026-10-21", spend: "20", utm_sales: "40", platform_purchase_value: "0" },
+    ];
+    const points = service.bucketCampaignTrends(rows, "2026-07-24", "2026-10-21").get("meta:c");
+    expect(points).toHaveLength(13);
+    expect(points[0].spend).toBe(10);
+    expect(points[12]).toEqual({ spend: 20, utmSales: 40, platformValue: 0 });
   });
 
   test("vitalsPath drops the repeated shop domain segment", () => {

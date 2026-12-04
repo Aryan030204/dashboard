@@ -1,4 +1,5 @@
 import { captureApiFailure } from "../observability.js";
+import { normalizeClientSettings } from "./clientWarning.js";
 import { chunkedUpload } from "./chunkedUpload.js";
 
 function resolveApiBase() {
@@ -369,26 +370,32 @@ export async function me() {
   }
 }
 
+// The warning settings. Admins get everything; a brand user gets only what applies to their own brands.
 export async function getClientSettings() {
   try {
     const res = await fetchWithAuth(`${API_BASE}/auth/client-settings`);
     const json = await res.json().catch(() => ({}));
-    if (!res.ok) return { dashboardBannerEnabled: false, error: true };
-    return { dashboardBannerEnabled: !!json?.settings?.dashboardBannerEnabled };
+    if (!res.ok) return { ...normalizeClientSettings(null), error: true };
+    return normalizeClientSettings(json?.settings);
   } catch {
-    return { dashboardBannerEnabled: false, error: true };
+    return { ...normalizeClientSettings(null), error: true };
   }
 }
 
-export async function updateClientSettings({ dashboardBannerEnabled }) {
+// Only the fields that are passed change.
+export async function updateClientSettings({ dashboardBannerEnabled, bannerMessage, bannerBrands }) {
+  const body = {};
+  if (dashboardBannerEnabled !== undefined) body.dashboard_banner_enabled = !!dashboardBannerEnabled;
+  if (bannerMessage !== undefined) body.banner_message = bannerMessage;
+  if (bannerBrands !== undefined) body.banner_brands = bannerBrands;
   const res = await fetchWithAuth(`${API_BASE}/auth/admin/client-settings`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ dashboard_banner_enabled: !!dashboardBannerEnabled }),
+    body: JSON.stringify(body),
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) return { error: json?.error || "Failed to update settings" };
-  return { dashboardBannerEnabled: !!json?.settings?.dashboardBannerEnabled };
+  return normalizeClientSettings(json?.settings);
 }
 
 export async function sendHeartbeat(meta = null) {
@@ -713,6 +720,39 @@ export async function getInventoryOosOptions(args, options = {}) {
   return { available: true, truncated: !!json.truncated, products: Array.isArray(json.products) ? json.products : [] };
 }
 
+// Per-SKU DRR of two months plus daily units of the later one. `months` is ["YYYY-MM", "YYYY-MM"].
+// Returns { available, months, detail_month, days, rows } or { error } / { aborted }.
+export async function getInventorySnapshot(args, options = {}) {
+  const params = appendBrandKey({ months: (args.months || []).join(",") || undefined }, args);
+  const res = await doGet("/metrics/product-conversion/inventory-snapshot", params, { signal: options.signal });
+  if (res.aborted) return { error: true, aborted: true };
+  if (res.error) return { error: true };
+  const json = res.data || {};
+  if (json.available === false) return { available: false };
+  // an older backend would answer this path with something else entirely
+  if (!Array.isArray(json.months) || !Array.isArray(json.rows)) return { error: true };
+  return {
+    available: true,
+    months: json.months,
+    detail_month: json.detail_month,
+    days: Array.isArray(json.days) ? json.days : [],
+    rows: json.rows,
+  };
+}
+
+// Orders, sessions and ATC sessions per state and city for the Tier-Wise Data panel.
+// Returns { stateAvailable, states, rows } or { error } / { aborted }.
+export async function getGeoSummary(args, options = {}) {
+  const params = appendBrandKey({ start: args.start, end: args.end }, args);
+  const res = await doGet("/metrics/geo-summary", params, { signal: options.signal });
+  if (res.aborted) return { error: true, aborted: true };
+  if (res.error) return { error: true };
+  const json = res.data || {};
+  if (json.stateAvailable === false) return { stateAvailable: false, states: [], rows: [] };
+  if (!Array.isArray(json.rows) || !Array.isArray(json.states)) return { error: true };
+  return { stateAvailable: true, states: json.states, rows: json.rows };
+}
+
 export async function getProductConversion(args, options = {}) {
   const params = appendBrandKey(
     {
@@ -737,6 +777,9 @@ export async function getProductConversion(args, options = {}) {
           : undefined,
       inventory_period: args.inventoryPeriod || "7d",
       inventory_only: args.inventoryOnly ? "true" : undefined,
+      // Inventory table: the stock-out range of its lost revenue column.
+      oos_start: args.oosStart,
+      oos_end: args.oosEnd,
     },
     args,
   );
@@ -771,6 +814,7 @@ export async function getProductConversion(args, options = {}) {
     page: Number(json?.page || 1),
     page_size: Number(json?.page_size || Number(params.page_size) || 10),
     range: json?.range || null,
+    lost_revenue_available: json?.lost_revenue_available === true,
     error: false,
   };
 }
@@ -1390,6 +1434,7 @@ export async function getDailyFunnel(args = {}) {
       compare_utm_date: args.compareUtmDate,
       compare_utm_end_date: args.compareUtmEndDate || undefined,
       utm_source: args.utmSource || undefined,
+      granularity: args.granularity || undefined,
       include_utm:
         typeof args.includeUtm === "boolean" ? String(args.includeUtm) : undefined,
       include_daily:
@@ -1408,6 +1453,7 @@ export async function getDailyFunnel(args = {}) {
     utmSource: json?.utmSource || null,
     utmCutoffHour: Number.isInteger(json?.utmCutoffHour) ? json.utmCutoffHour : null,
     range: json?.range || null,
+    granularity: json?.granularity || null,
     timezone: json?.timezone || "Asia/Kolkata",
     error: json?.__error,
   };
@@ -2139,6 +2185,106 @@ export async function fetchWeeklyReportSlide({ brandKey, id, slide, thumb = fals
   }
 }
 
+// ---- NDD / SLA Reports ------------------------------------------------------
+// Read-only snapshot API. The browser never computes a report: it shows what the worker persisted. brand_key goes in
+// the query string (the gateway reads brand context from there), including for POST.
+function nddSlaPath(path, brandKey, extra = {}) {
+  return `/ndd-sla${path}${qs({ brand_key: normalizeBrandKey(brandKey), ...extra })}`;
+}
+
+export function nddSlaErrorMessage(res, fallback = "Something went wrong.") {
+  if (res?.status === 403) return "You don't have access to NDD / SLA reports.";
+  const message = res?.data?.error;
+  return typeof message === "string" && message.trim() ? message : fallback;
+}
+
+// A report is addressed by run id (several reports can exist for one date); the date form is kept for older callers.
+const nddRunBase = ({ runId, date }) => (runId ? `/runs/${encodeURIComponent(runId)}` : `/reports/${encodeURIComponent(date)}`);
+
+export async function listNddSlaRuns({ brandKey, limit = 60, from, to, signal } = {}) {
+  const res = await doGet("/ndd-sla/runs", { brand_key: normalizeBrandKey(brandKey), limit: String(limit), from, to }, { signal });
+  if (res.error) return res;
+  return { error: false, data: Array.isArray(res.data?.runs) ? res.data.runs : [] };
+}
+
+export async function getNddSlaReport({ brandKey, runId, date, marketplace, day, signal } = {}) {
+  return doGet(`/ndd-sla${nddRunBase({ runId, date })}`, { brand_key: normalizeBrandKey(brandKey), marketplace: marketplace || undefined, day: day || undefined }, { signal });
+}
+
+export async function listNddSlaOrders({ brandKey, runId, date, location, sla, marketplace, day, cursor, limit = 50, signal } = {}) {
+  return doGet(
+    `/ndd-sla${nddRunBase({ runId, date })}/orders`,
+    { brand_key: normalizeBrandKey(brandKey), location, sla, marketplace: marketplace || undefined, day: day || undefined, cursor, limit: String(limit) },
+    { signal },
+  );
+}
+
+export async function requeueNddSlaReport({ brandKey, runId, date }) {
+  return doPost(nddSlaPath(`${nddRunBase({ runId, date })}/requeue`, brandKey), {});
+}
+
+export async function deleteNddSlaRun({ brandKey, runId }) {
+  return doDelete(nddSlaPath(`/runs/${encodeURIComponent(runId)}`, brandKey));
+}
+
+// action: "pause" | "resume" | "cancel" for a report that is waiting or being processed.
+export async function controlNddSlaRun({ brandKey, runId, action }) {
+  return doPost(nddSlaPath(`/runs/${encodeURIComponent(runId)}/${action}`, brandKey), {});
+}
+
+// Downloads the persisted snapshot as CSV (type: "orders" | "summary"). Never triggers Gmail/EasyCom.
+export async function downloadNddSlaExport({ brandKey, runId, date, type = "orders", location, sla, marketplace, day } = {}) {
+  const url = `${API_BASE}${nddSlaPath(`${nddRunBase({ runId, date })}/export`, brandKey, { type, location, sla, marketplace: marketplace || undefined, day: day || undefined })}`;
+  try {
+    const res = await fetchWithAuth(url);
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({}));
+      captureFailure("/ndd-sla/export", { status: res.status, method: "GET", brandKey });
+      return { error: true, status: res.status, data: json };
+    }
+    return { error: false, blob: await res.blob() };
+  } catch {
+    captureFailure("/ndd-sla/export", { method: "GET", brandKey });
+    return { error: true };
+  }
+}
+
+// Manual mode: upload the GoKwik CSV and the EasyCom export for a report date. Each file is gzipped in the browser when
+// possible (CSV shrinks ~10x), because the hosting proxy rejects request bodies over ~4.5 MB; the service un-gzips it.
+const NDD_SLA_PROXY_LIMIT = 4 * 1024 * 1024;
+
+async function gzipForUpload(file) {
+  if (typeof CompressionStream === "undefined" || typeof file.stream !== "function") return { blob: file, name: file.name };
+  const blob = await new Response(file.stream().pipeThrough(new CompressionStream("gzip"))).blob();
+  return { blob, name: /\.gz$/i.test(file.name) ? file.name : `${file.name}.gz` };
+}
+
+export async function uploadNddSlaReports({ brandKey, date, gokwikFile, easycomFile, onPhase } = {}) {
+  try {
+    onPhase?.("compressing");
+    const gokwik = /\.gz$/i.test(gokwikFile.name) ? { blob: gokwikFile, name: gokwikFile.name } : await gzipForUpload(gokwikFile);
+    const easycom = /\.gz$/i.test(easycomFile.name) ? { blob: easycomFile, name: easycomFile.name } : await gzipForUpload(easycomFile);
+    if (gokwik.blob.size + easycom.blob.size > NDD_SLA_PROXY_LIMIT) {
+      return { error: true, status: 413, data: { error: "The files are too large to upload from the browser (about 4 MB after compression). Use the automated ingestion instead." } };
+    }
+    onPhase?.("uploading");
+    const form = new FormData();
+    form.append("gokwik", gokwik.blob, gokwik.name);
+    form.append("easycom", easycom.blob, easycom.name);
+    const url = `${API_BASE}${nddSlaPath(`/reports/${encodeURIComponent(date)}/upload`, brandKey)}`;
+    const res = await fetchWithAuth(url, { method: "POST", body: form });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      captureFailure("/ndd-sla/upload", { status: res.status, method: "POST", brandKey });
+      return { error: true, status: res.status, data: json };
+    }
+    return { error: false, data: json };
+  } catch {
+    captureFailure("/ndd-sla/upload", { method: "POST", brandKey });
+    return { error: true };
+  }
+}
+
 // One XHR request (XHR, not fetch, because only XHR reports upload progress). Resolves to
 // { status, data } | { networkError: true } | { aborted: true }; it never rejects.
 function xhrRequest({ method, url, json, body, signal, onProgress }) {
@@ -2417,7 +2563,7 @@ function adsRangeParams(args = {}, extra = {}) {
 }
 
 export async function getAdsOverview(args = {}) {
-  return doGet("/pnl/ads/overview", adsRangeParams(args));
+  return doGet("/pnl/ads/overview", adsRangeParams(args, { channel: args.channel || "all" }));
 }
 
 export async function getAdsCampaigns(args = {}) {
@@ -2432,7 +2578,7 @@ export async function getAdsCampaignAds(args = {}) {
 }
 
 export async function getAdsProducts(args = {}) {
-  return doGet("/pnl/ads/products", adsRangeParams(args));
+  return doGet("/pnl/ads/products", adsRangeParams(args, { channel: args.channel || "all" }));
 }
 
 export async function getAdsLandingPages(args = {}) {
@@ -2455,4 +2601,13 @@ export async function getAdsAlertEvents(args = {}) {
 export async function triggerAdsSync({ brand_key }) {
   const brandKey = normalizeBrandKey(brand_key);
   return doPost(`/pnl/ads/sync${qs({ brand_key: brandKey })}`, { brand_key: brandKey });
+}
+
+// ---------------- Marketplace history ----------------
+export async function getMarketplaceOverview({ brandKey, start, end, range, pincode, signal } = {}) {
+  return doGet("/marketplace/overview", { brand_key: normalizeBrandKey(brandKey), start, end, range, pincode }, { signal });
+}
+
+export async function getMarketplaceProduct({ brandKey, variantId, start, end, range, pincode, signal } = {}) {
+  return doGet("/marketplace/product", { brand_key: normalizeBrandKey(brandKey), variant_id: String(variantId), start, end, range, pincode }, { signal });
 }

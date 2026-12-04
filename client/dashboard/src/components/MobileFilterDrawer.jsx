@@ -40,7 +40,7 @@ import {
   normalizeDataRestrictionConfig,
   isRangeOverDataRestrictionPeriod,
 } from "../lib/dateRange.js";
-import { MAX_DISCOUNT_CODES } from "../state/slices/filterSlice.js";
+import { blockedFilters, changedFilters } from "../lib/mobileFilters.js";
 
 export default function MobileFilterDrawer({
   open,
@@ -51,18 +51,13 @@ export default function MobileFilterDrawer({
   productOptions = [],
   productValue,
   onProductChange,
-  productDisabled = false,
   utm = {},
   onUtmChange,
-  utmDisabled = false,
-  disableUtmMediumCampaign = false,
   allowProductUtmSync = false,
   salesChannel = "",
   onSalesChannelChange,
-  salesChannelDisabled = false,
   city = [],
   onCityChange,
-  cityDisabled = false,
   utmOptions: propUtmOptions,
   dateRange,
   dataRestrictionConfig = DEFAULT_DATA_RESTRICTION_CONFIG,
@@ -75,11 +70,9 @@ export default function MobileFilterDrawer({
 
   deviceType = [],
   onDeviceTypeChange,
-  deviceTypeDisabled = false,
   showDeviceType = true,
-  discountCodes = [],
-  onDiscountCodesChange,
-  discountDisabled = false,
+  discountCode = "",
+  onDiscountCodeChange,
   showDiscountFilter = true,
 
   showProductTypeFilter = false,
@@ -91,7 +84,6 @@ export default function MobileFilterDrawer({
   // is the unrelated client-side product-table type filter.
   divisionProductType = [],
   onDivisionProductTypeChange,
-  divisionProductTypeDisabled = false,
   showDivisionProductType = true,
 }) {
   // Local state for deferred application
@@ -101,9 +93,7 @@ export default function MobileFilterDrawer({
   const [tempSalesChannel, setTempSalesChannel] = useState(salesChannel);
   const [tempCity, setTempCity] = useState(city);
   const [tempDeviceType, setTempDeviceType] = useState(deviceType);
-  const [tempDiscountCodes, setTempDiscountCodes] = useState(
-    Array.isArray(discountCodes) ? discountCodes : [],
-  );
+  const [tempDiscountCode, setTempDiscountCode] = useState(discountCode);
   const [tempDivisionProductType, setTempDivisionProductType] = useState(divisionProductType);
   const [drawerProductOptions, setDrawerProductOptions] = useState(productOptions);
 
@@ -142,12 +132,12 @@ export default function MobileFilterDrawer({
       setTempSalesChannel(salesChannel);
       setTempCity(city);
       setTempDeviceType(deviceType);
-      setTempDiscountCodes(Array.isArray(discountCodes) ? discountCodes : []);
+      setTempDiscountCode(discountCode);
       setTempProductTypes(productTypes || []);
       setTempDivisionProductType(divisionProductType || []);
       setView("ROOT");
     }
-  }, [open, brandKey, productValue, utm, salesChannel, city, deviceType, discountCodes, divisionProductType]); // Removed productTypes to prevent reset loop
+  }, [open, brandKey, productValue, utm, salesChannel, city, deviceType, discountCode, divisionProductType]); // Removed productTypes to prevent reset loop
 
   useEffect(() => {
     setDrawerProductOptions(productOptions);
@@ -416,20 +406,26 @@ export default function MobileFilterDrawer({
       return !!v;
     })
     .filter(Boolean).length;
-  const hasTempProductFilter = Array.isArray(tempProduct)
-    ? tempProduct.some((p) => p?.id)
-    : !!tempProduct?.id;
-  const isProductBlocked = productDisabled;
-  const isUtmBlocked = utmDisabled;
-  const areUtmMediumCampaignBlocked =
-    utmDisabled || disableUtmMediumCampaign || hasTempProductFilter;
-  const isChannelBlocked = salesChannelDisabled;
-  const isDeviceTypeBlocked = deviceTypeDisabled;
-  const isCityBlocked = cityDisabled;
-  const isDiscountBlocked = discountDisabled;
-  const committedDiscountCodes = Array.isArray(discountCodes) ? discountCodes : [];
-  const hasCommittedDiscount = committedDiscountCodes.length > 0;
-  const isDivisionProductTypeBlocked = divisionProductTypeDisabled;
+  const blocked = blockedFilters(
+    {
+      product: tempProduct,
+      utm: tempUtm,
+      salesChannel: tempSalesChannel,
+      city: tempCity,
+      deviceType: tempDeviceType,
+      productType: tempDivisionProductType,
+      discountCode: tempDiscountCode,
+    },
+    { canSync: allowProductUtmSync },
+  );
+  const isProductBlocked = blocked.product;
+  const isUtmBlocked = blocked.utm;
+  const areUtmMediumCampaignBlocked = blocked.utmMediumCampaign;
+  const isChannelBlocked = blocked.salesChannel;
+  const isDeviceTypeBlocked = blocked.deviceType;
+  const isCityBlocked = blocked.city;
+  const isDiscountBlocked = blocked.discountCode;
+  const isDivisionProductTypeBlocked = blocked.productType;
 
   const handleClearAll = () => {
     if (onUtmChange) onUtmChange({ source: "", medium: "", campaign: "" });
@@ -438,21 +434,43 @@ export default function MobileFilterDrawer({
     if (onSalesChannelChange) onSalesChannelChange("");
     if (onCityChange) onCityChange([]);
     if (onDeviceTypeChange) onDeviceTypeChange([]);
-    if (onDiscountCodesChange) onDiscountCodesChange([]);
+    if (onDiscountCodeChange) onDiscountCodeChange("");
     if (onDivisionProductTypeChange) onDivisionProductTypeChange([]);
     onClose();
   };
 
   const handleApply = () => {
     if (onBrandChange && tempBrand !== brandKey) onBrandChange(tempBrand);
-    if (onProductChange) onProductChange(tempProduct);
-    if (onUtmChange) onUtmChange(tempUtm);
-    if (onSalesChannelChange) onSalesChannelChange(tempSalesChannel);
-    if (onCityChange) onCityChange(tempCity);
-    if (onDeviceTypeChange) onDeviceTypeChange(tempDeviceType);
-    if (onDiscountCodesChange) onDiscountCodesChange(tempDiscountCodes);
+    // Only what changed: applying a filter can clear others, so re-sending untouched ones would undo the new choice.
+    const next = {
+      product: tempProduct,
+      utm: tempUtm,
+      salesChannel: tempSalesChannel,
+      city: tempCity,
+      deviceType: tempDeviceType,
+      productType: tempDivisionProductType,
+      discountCode: tempDiscountCode,
+    };
+    const apply = {
+      product: onProductChange,
+      utm: onUtmChange,
+      salesChannel: onSalesChannelChange,
+      city: onCityChange,
+      deviceType: onDeviceTypeChange,
+      productType: onDivisionProductTypeChange,
+      discountCode: onDiscountCodeChange,
+    };
+    const current = {
+      product: productValue,
+      utm,
+      salesChannel,
+      city,
+      deviceType,
+      productType: divisionProductType,
+      discountCode,
+    };
+    changedFilters(next, current).forEach((key) => apply[key]?.(next[key]));
     if (onProductTypeChange) onProductTypeChange(tempProductTypes);
-    if (onDivisionProductTypeChange) onDivisionProductTypeChange(tempDivisionProductType);
     onClose();
   };
 
@@ -526,7 +544,8 @@ export default function MobileFilterDrawer({
           : salesChannel) ||
         (Array.isArray(city) ? city.length > 0 : city) ||
         (Array.isArray(deviceType) ? deviceType.length > 0 : deviceType) ||
-        hasCommittedDiscount) && (
+        divisionProductType?.length > 0 ||
+        discountCode) && (
         <Fade in={true} timeout={500}>
           <Box
             sx={{
@@ -673,18 +692,15 @@ export default function MobileFilterDrawer({
                   </div>
                 </Grow>
               )}
-              {/* Discount Chips */}
-              {committedDiscountCodes.map((code) => (
-                <Grow in={true} key={code}>
+              {/* Division Product Type Chip */}
+              {divisionProductType?.length > 0 && (
+                <Grow in={true}>
                   <div>
                     <GlassChip
-                      label={`Discount: ${code}`}
+                      label={`Product type: ${[].concat(divisionProductType).join(", ")}`}
                       onDelete={() => {
-                        const next = committedDiscountCodes.filter(
-                          (c) => c !== code,
-                        );
-                        if (onDiscountCodesChange) onDiscountCodesChange(next);
-                        setTempDiscountCodes(next);
+                        if (onDivisionProductTypeChange) onDivisionProductTypeChange([]);
+                        setTempDivisionProductType([]);
                       }}
                       size="small"
                       isDark={isDark}
@@ -692,7 +708,24 @@ export default function MobileFilterDrawer({
                     />
                   </div>
                 </Grow>
-              ))}
+              )}
+              {/* Discount Chip */}
+              {discountCode && (
+                <Grow in={true}>
+                  <div>
+                    <GlassChip
+                      label={`Discount: ${discountCode}`}
+                      onDelete={() => {
+                        if (onDiscountCodeChange) onDiscountCodeChange("");
+                        setTempDiscountCode("");
+                      }}
+                      size="small"
+                      isDark={isDark}
+                      sx={{ borderRadius: "9999px" }}
+                    />
+                  </div>
+                </Grow>
+              )}
             </Box>
           </Box>
         </Fade>
@@ -793,7 +826,7 @@ export default function MobileFilterDrawer({
                     </Typography>
                     <Typography variant="body1" fontSize={14} fontWeight={500}>
                       {isProductBlocked
-                        ? "Clear discount filter first"
+                        ? "Clear other filters first"
                         : Array.isArray(tempProduct)
                         ? tempProduct.length > 1
                           ? `${tempProduct.length} Products`
@@ -871,9 +904,7 @@ export default function MobileFilterDrawer({
                       {isDateRangeOver30Days
                         ? dataRestrictionDescription
                         : isUtmBlocked
-                          ? hasCommittedDiscount
-                            ? "Clear discount filter first"
-                            : "Clear product filter first"
+                          ? "Clear other filters first"
                           : activeUtmCount > 0
                           ? `${activeUtmCount} Active`
                           : "All"}
@@ -902,9 +933,7 @@ export default function MobileFilterDrawer({
                     <Typography variant="body1" fontSize={14} fontWeight={500}>
                       {isDiscountBlocked
                         ? "Clear other filters first"
-                        : tempDiscountCodes.length > 0
-                          ? `${tempDiscountCodes.length} selected`
-                          : "All"}
+                        : tempDiscountCode || "All"}
                     </Typography>
                   </Box>
                   <ChevronRightIcon color="action" />
@@ -1415,61 +1444,41 @@ export default function MobileFilterDrawer({
           {view === "DISCOUNT" && (
             <List disablePadding>
               <ListItemButton
-                onClick={() => setTempDiscountCodes([])}
-                selected={tempDiscountCodes.length === 0}
+                onClick={() => {
+                  setTempDiscountCode("");
+                  handleBack();
+                }}
+                selected={!tempDiscountCode}
                 sx={{ py: 1.5 }}
               >
                 <ListItemText primary="All" />
-                {tempDiscountCodes.length === 0 && (
+                {!tempDiscountCode && (
                   <CheckIcon fontSize="small" color="primary" />
                 )}
               </ListItemButton>
-              <Box sx={{ px: 2, py: 1 }}>
-                <Typography variant="caption" color="text.secondary">
-                  {tempDiscountCodes.length >= MAX_DISCOUNT_CODES
-                    ? `Max ${MAX_DISCOUNT_CODES} codes selected — data is aggregated`
-                    : `Select up to ${MAX_DISCOUNT_CODES} codes — data is aggregated`}
-                </Typography>
-              </Box>
-              {(utmOptions?.discount_codes || []).map((code) => {
-                const isSelected = tempDiscountCodes.includes(code);
-                const atLimit =
-                  !isSelected && tempDiscountCodes.length >= MAX_DISCOUNT_CODES;
-                return (
-                  <ListItemButton
-                    key={code}
-                    disabled={atLimit}
-                    onClick={() => {
-                      if (isSelected) {
-                        setTempDiscountCodes(
-                          tempDiscountCodes.filter((c) => c !== code),
-                        );
-                        return;
-                      }
-                      // First discount selection is mutually exclusive with the
-                      // other filter groups — clear them.
-                      if (tempDiscountCodes.length === 0) {
-                        setTempProduct({ id: "", label: "All products", detail: "Whole store" });
-                        setTempUtm({ source: [], medium: [], campaign: [], term: [], content: [] });
-                        setTempSalesChannel("");
-                        setTempDeviceType([]);
-                        setTempCity([]);
-                      }
-                      setTempDiscountCodes([...tempDiscountCodes, code]);
-                    }}
-                    selected={isSelected}
-                    sx={{ py: 1.5 }}
-                  >
-                    <ListItemText
-                      primary={code}
-                      primaryTypographyProps={{ noWrap: true }}
-                    />
-                    {isSelected && (
-                      <CheckIcon fontSize="small" color="primary" />
-                    )}
-                  </ListItemButton>
-                );
-              })}
+              {(utmOptions?.discount_codes || []).map((code) => (
+                <ListItemButton
+                  key={code}
+                  onClick={() => {
+                    setTempDiscountCode(code);
+                    setTempProduct({ id: "", label: "All products", detail: "Whole store" });
+                    setTempUtm({ source: [], medium: [], campaign: [], term: [], content: [] });
+                    setTempSalesChannel("");
+                    setTempDeviceType([]);
+                    handleBack();
+                  }}
+                  selected={tempDiscountCode === code}
+                  sx={{ py: 1.5 }}
+                >
+                  <ListItemText
+                    primary={code}
+                    primaryTypographyProps={{ noWrap: true }}
+                  />
+                  {tempDiscountCode === code && (
+                    <CheckIcon fontSize="small" color="primary" />
+                  )}
+                </ListItemButton>
+              ))}
               {(!utmOptions?.discount_codes ||
                 utmOptions.discount_codes.length === 0) && (
                 <Box sx={{ p: 2, textAlign: "center" }}>
@@ -1489,11 +1498,11 @@ export default function MobileFilterDrawer({
                   setTempSalesChannel("");
                   handleBack();
                 }}
-                selected={!tempSalesChannel}
+                selected={!tempSalesChannel?.length}
                 sx={{ py: 1.5 }}
               >
                 <ListItemText primary="All" />
-                {!tempSalesChannel && (
+                {!tempSalesChannel?.length && (
                   <CheckIcon fontSize="small" color="primary" />
                 )}
               </ListItemButton>

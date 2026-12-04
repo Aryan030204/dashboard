@@ -2,7 +2,7 @@
 */node_modules
 /.env
 **/.env
-**/.env.local
+.env.*
 /infra-firehose
 api-gateway/.env
 tenant-router/.env
