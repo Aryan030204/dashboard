@@ -1372,11 +1372,7 @@ export default function DashboardRouteContainer({
                 </>
               }
             />
-          ) : (
-            <div className="dz-meta" style={{ margin: "0 2px 2px" }}>
-              <span>Scope: {dashboardScopeLabel}</span>
-            </div>
-          )}
+          ) : null}
           <InlineDashboardLayoutEditor
             isEditing={layoutEditMode}
             itemIds={activeWidgetIds}

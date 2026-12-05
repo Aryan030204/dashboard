@@ -1205,14 +1205,32 @@ export default function MobileTopBar({
         </Box>
       </Box>
 
-      {/* Scope Label - Mobile below the row */}
+      {/* Second row (mobile): when the data was last updated | scope */}
       <Box
         sx={{
           display: { xs: "flex", md: "none" },
-          justifyContent: "flex-end",
-          pr: 0.5,
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 1,
+          minHeight: 22,
         }}
       >
+        <Box sx={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
+          {/* same states as the desktop header: loading / time / unavailable; tap shows the exact time */}
+          {last.loading ? (
+            <span className="dz-live is-idle">Updating…</span>
+          ) : last.ts ? (
+            <Tooltip
+              title={`${last.ts.format("YYYY-MM-DD HH:mm:ss")}${last.tz ? ` ${last.tz}` : ""}`}
+              arrow
+              enterTouchDelay={0}
+            >
+              <span className="dz-live">Updated {last.ts.fromNow()}</span>
+            </Tooltip>
+          ) : (
+            <span className="dz-live is-idle">Updated: unavailable</span>
+          )}
+        </Box>
         <Typography
           variant="caption"
           color="text.secondary"
