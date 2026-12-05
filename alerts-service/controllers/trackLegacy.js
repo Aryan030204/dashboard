@@ -35,6 +35,20 @@ function createLegacyTrack({ Session, logger }) {
 
       return res.status(201).json({ message: "Session tracked successfully" });
     } catch (err) {
+      // A unique index refused the event: the same idempotency_key arrived twice at once, or a session sent a second
+      // checkout_initiated / buy_now (one per session is kept, index unique_session_id_for_checkout_events). Either way
+      // the event is already stored, so it is a duplicate, not a failure.
+      if (err?.code === 11000) {
+        const index = String(err.message || "").match(/index: (S+)/)?.[1] || "unknown";
+        logger.info(`[track] duplicate event skipped index=${index} event_type=${req.body?.event_type ?? null}`);
+        return res.status(200).json({ message: "Event already processed" });
+      }
+      // The payload is missing a required field (e.g. session_id): the sender has to fix it, so 400, logged in one line.
+      if (err?.name === "ValidationError") {
+        const fields = Object.keys(err.errors || {}).join(",");
+        logger.warn(`[track] invalid event missing_or_invalid=${fields} event_type=${req.body?.event_type ?? null} shop=${req.body?.shop_name ?? null}`);
+        return res.status(400).json({ error: `invalid event: ${fields || "validation failed"}` });
+      }
       logger.error("Error tracking session:", err);
       return res.status(500).json({ error: "Failed to track alert" });
     }

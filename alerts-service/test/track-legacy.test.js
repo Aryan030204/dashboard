@@ -79,3 +79,25 @@ test('RS handling is gone from the live code and kept only in deadCode.js, which
   }
   assert.match(read('deadCode.js'), /RS_Cinema_KP/);
 });
+
+test('a duplicate refused by a unique index (second checkout of a session, or a race) is 200, not 500', async () => {
+  const dup = Object.assign(new Error('E11000 duplicate key error collection: alerts.sessions index: unique_session_id_for_checkout_events dup key: { session_id: "s" }'), { code: 11000 });
+  const f = fakeSession({ saveError: dup });
+  const r = await call(f.Session, ci({ event_type: 'checkout_initiated' }));
+  assert.equal(r.status, 200);
+  assert.equal(r.json.message, 'Event already processed');
+});
+
+test('a payload missing a required field is 400 and names the field, not 500', async () => {
+  const invalid = Object.assign(new Error('Session validation failed: session_id: Path `session_id` is required.'), { name: 'ValidationError', errors: { session_id: {} } });
+  const f = fakeSession({ saveError: invalid });
+  const r = await call(f.Session, ci({ session_id: undefined }));
+  assert.equal(r.status, 400);
+  assert.equal(r.json.error, 'invalid event: session_id');
+});
+
+test('any other database failure is still a 500', async () => {
+  const f = fakeSession({ saveError: new Error('connection lost') });
+  const r = await call(f.Session, ci());
+  assert.equal(r.status, 500);
+});
