@@ -2,6 +2,7 @@ const { QueryTypes } = require("sequelize");
 const { normalizeTimezone, shiftDays, daysInclusive } = require("../shared/utils/date");
 const { getShopInventoryCache, getDefaultRedisClient } = require("./productConversionService");
 const logger = require("../shared/utils/logger");
+const { loadLostRevenueByVariant, lostRevenueFields } = require("./oosLostRevenueService");
 const { pad2, zoneOffsetMs, localToUtcMs, parseDbUtc, toDbUtc } = require("../shared/utils/zonedTime");
 
 // Out-of-stock history for the Inventory panel's trend chart.
@@ -138,7 +139,32 @@ function isMissingTableError(err) {
   return (e.code === "ER_NO_SUCH_TABLE" || e.errno === 1146) && String(e.message || "").includes("inventory_oos_history");
 }
 
-function buildInventoryOosService({ now = () => Date.now(), loadNames = loadVariantNames } = {}) {
+function buildInventoryOosService({
+  now = () => Date.now(),
+  loadNames = loadVariantNames,
+  loadLostRevenue = loadLostRevenueByVariant,
+} = {}) {
+  // Estimated revenue lost while out of stock in the range (oos_lost_revenue_estimates, same rules as the inventory
+  // table's Lost revenue column). With a product / variant picked, only its variants count. Never fails the trend:
+  // without the table, or when the query fails, lost_revenue_available is false.
+  async function lostRevenueSummary({ conn, start, end, timezone, productId, variantId, episodes }) {
+    let byVariant;
+    try {
+      byVariant = await loadLostRevenue({ conn, start, end, timezone });
+    } catch (err) {
+      logger.warn("[inventoryOos] could not read lost revenue estimates", { error: err && err.message });
+      byVariant = null;
+    }
+    if (!byVariant) return { lost_revenue_available: false };
+    // the estimates have no product id: a product's variants are those of its stock-outs in the range
+    const ids = variantId
+      ? [String(variantId)]
+      : productId
+        ? [...new Set(episodes.map((e) => e.variantId))]
+        : [...byVariant.keys()];
+    return { lost_revenue_available: true, ...lostRevenueFields(byVariant, ids) };
+  }
+
   async function getOosTrend({ conn, brandKey, resolveShopSubdomain, start, end, granularity, productId, variantId = null, timezone }) {
     const nowMs = now();
     const buckets = buildBuckets({ start, end, granularity, timezone });
@@ -201,6 +227,7 @@ function buildInventoryOosService({ now = () => Date.now(), loadNames = loadVari
       restocks_in_range: restockedInRange.length,
       units_restocked: restockedInRange.reduce((sum, e) => sum + (e.qty || 0), 0),
       avg_duration_minutes: durations.length ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : null,
+      ...(await lostRevenueSummary({ conn, start, end, timezone, productId, variantId, episodes })),
     };
 
     let episodeList = [];

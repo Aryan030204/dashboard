@@ -85,7 +85,7 @@ function formatCurrency(value) {
 }
 
 const LOST_REVENUE_TOOLTIP =
-  "Estimate of sales missed while out of stock in this range, based on the sales rate just before each stock-out. Includes GST. Stock-outs shorter than 24 hours are not estimated. The range is the one picked on the Out-of-stock chart.";
+  "Estimate of sales missed while out of stock in this range, based on the sales rate just before each stock-out. Includes GST. Not estimated: stock-outs shorter than 24 hours, and variants with no sales just before they ran out. The range is the one picked on the Out-of-stock chart.";
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
@@ -96,7 +96,7 @@ function LostRevenue({ row }) {
   if (!estimated && !left) return "—";
   if (row.lost_revenue === null || row.lost_revenue === undefined) {
     return (
-      <Tooltip arrow title={`${plural(left, "stock-out")} could not be estimated (for example shorter than 24 hours).`}>
+      <Tooltip arrow title={`${plural(left, "stock-out")} could not be estimated (shorter than 24 hours, or no sales just before).`}>
         <Box component="span" sx={{ color: "text.secondary" }}>No estimate</Box>
       </Tooltip>
     );

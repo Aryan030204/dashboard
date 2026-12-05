@@ -72,10 +72,10 @@ function outNowHint(summary, range, fallback) {
   return `${nfInt.format(atStart)} at start · +${nfInt.format(summary.stock_outs_in_range)} −${nfInt.format(summary.restocks_in_range)}`;
 }
 
-// One cell of the summary strip: small label, the figure, and a one-line note.
-function Stat({ label, value, hint }) {
+// One cell of the summary strip: small label, the figure, and a one-line note. `title`: text shown on hover.
+function Stat({ label, value, hint, title, basis = 130 }) {
   return (
-    <Box sx={{ flex: "1 1 130px", minWidth: 0, px: 2, py: 1.25 }}>
+    <Box title={title} sx={{ flex: `1 1 ${basis}px`, minWidth: 0, px: 2, py: 1.25 }}>
       <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block", fontSize: 12.5, fontWeight: 500 }}>
         {label}
       </Typography>
@@ -87,6 +87,23 @@ function Stat({ label, value, hint }) {
       ) : null}
     </Box>
   );
+}
+
+const LOST_REVENUE_TITLE =
+  "Estimate of sales missed while out of stock in this range, based on the sales rate just before each stock-out. Includes GST. Not estimated: stock-outs shorter than 24 hours, and variants with no sales just before they ran out. Same figures as the inventory table's Lost revenue column.";
+
+// The lost revenue card: { value, hint }. null amount with estimates missing = "No estimate"; no stock-outs = ₹0.
+function lostRevenueStat(summary, scope) {
+  const amount = summary.lost_revenue;
+  const left = Number(summary.lost_unestimated_count || 0);
+  const value =
+    amount === null || amount === undefined
+      ? left > 0 ? "No estimate" : "₹0"
+      : `₹${nfInt.format(Math.round(Number(amount)))}`;
+  const notes = [];
+  if (left > 0) notes.push(`${nfInt.format(left)} not estimated`);
+  if (summary.lost_low_confidence) notes.push("low confidence");
+  return { value, hint: notes.length ? notes.join(" · ") : `while out of stock${scope}` };
 }
 
 // How to read the chart, in one line.
@@ -554,6 +571,14 @@ function InventoryOosTrend({ brandKey, range, onRangeChange, selectedProduct = n
                 value={summary ? formatDuration(summary.avg_duration_minutes) : "-"}
                 hint="for restocked variants"
               />
+              {summary && summary.lost_revenue_available ? (
+                <Stat
+                  label="Est. revenue lost during OOS period"
+                  basis={210}
+                  title={LOST_REVENUE_TITLE}
+                  {...lostRevenueStat(summary, variantId ? ", this variant" : productId ? ", this product" : "")}
+                />
+              ) : null}
             </Box>
 
             {state.status === "loading" && !data ? (

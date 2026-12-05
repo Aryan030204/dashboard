@@ -45,7 +45,10 @@ function fakeConn({ rows = ROWS, open = 2, error = null } = {}) {
   };
 }
 
-const service = (extra = {}) => buildInventoryOosService({ now: () => NOW, loadNames: async () => new Map(), ...extra });
+// no lost revenue table unless a test supplies estimates
+const service = (extra = {}) =>
+  buildInventoryOosService({ now: () => NOW, loadNames: async () => new Map(), loadLostRevenue: async () => null, ...extra });
+const estimate = (revenue, estimated = 1, unestimated = 0, lowConfidence = false) => ({ revenue, estimated, unestimated, lowConfidence });
 const base = { brandKey: "TMC", resolveShopSubdomain: () => "tmc", timezone: IST };
 
 describe("timezone helpers", () => {
@@ -119,8 +122,33 @@ describe("getOosTrend: daily", () => {
       restocks_in_range: 1,
       units_restocked: 9137,
       avg_duration_minutes: 1089, // 15:46 IST -> 09:55 IST next day
+      lost_revenue_available: false,
     });
     expect(out.episodes).toEqual([]); // the list is only for a selected product
+  });
+
+  test("summary: estimated revenue lost across all variants, for the chart's range", async () => {
+    const loadLostRevenue = jest.fn(async () => new Map([["1001", estimate(1200.456)], ["2001", estimate(300, 1, 2, true)], ["9999", estimate(0, 0, 1)]]));
+    const out = await service({ loadLostRevenue }).getOosTrend({ ...args, conn: fakeConn() });
+    expect(loadLostRevenue).toHaveBeenCalledWith(expect.objectContaining({ start: args.start, end: args.end, timezone: IST }));
+    expect(out.summary).toMatchObject({
+      lost_revenue_available: true,
+      lost_revenue: 1500.46,
+      lost_estimated_count: 2,
+      lost_unestimated_count: 3,
+      lost_low_confidence: true,
+    });
+  });
+
+  test("summary: no estimate at all gives null, not 0", async () => {
+    const out = await service({ loadLostRevenue: async () => new Map([["1001", estimate(0, 0, 2)]]) }).getOosTrend({ ...args, conn: fakeConn() });
+    expect(out.summary).toMatchObject({ lost_revenue_available: true, lost_revenue: null, lost_unestimated_count: 2 });
+  });
+
+  test("summary: a failing lost revenue query leaves the trend intact", async () => {
+    const out = await service({ loadLostRevenue: async () => { throw new Error("boom"); } }).getOosTrend({ ...args, conn: fakeConn() });
+    expect(out.available).toBe(true);
+    expect(out.summary).toMatchObject({ lost_revenue_available: false, stock_outs_in_range: 3 });
   });
 
   test("a stock-out that began before the range is out for the whole range, but not 'new'", async () => {
@@ -252,6 +280,16 @@ describe("getOosTrend: one product", () => {
     const open = out.episodes.find((e) => e.variant_id === "1002");
     expect(open).toMatchObject({ is_open: true, back_in_stock_at: null, sku: null });
     expect(open.duration_minutes).toBe(Math.round((NOW - Date.parse("2026-11-02T20:00:00Z")) / 60000)); // runs to now
+  });
+
+  test("lost revenue counts only the product's variants, or the one variant picked", async () => {
+    const loadLostRevenue = async () => new Map([["1001", estimate(100)], ["1002", estimate(50)], ["2001", estimate(999)]]);
+    const conn = () => fakeConn({ rows: ROWS.filter((r) => r.product_id === "100") });
+    const range = { ...base, start: "2026-11-03", end: "2026-11-04", granularity: "daily" };
+    const product = await service({ loadLostRevenue }).getOosTrend({ ...range, productId: "100", conn: conn() });
+    expect(product.summary.lost_revenue).toBe(150);
+    const variant = await service({ loadLostRevenue }).getOosTrend({ ...range, productId: "100", variantId: "1002", conn: conn() });
+    expect(variant.summary.lost_revenue).toBe(50);
   });
 
   test("the list is capped", async () => {
