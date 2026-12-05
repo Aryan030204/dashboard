@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Button, Stack } from "@mui/material";
 import { PageHeader } from "../../components/datum/index.js";
 import AppearanceSettings from "./AppearanceSettings.jsx";
@@ -28,6 +28,15 @@ export default function SettingsPage({
   const dirty = appearanceDirty || warning.dirty;
   const valid = !warning.dirty || warning.valid;
 
+  // "Saved" shows for a moment, then the bar goes away.
+  useEffect(() => {
+    if (status.type !== "saved") return undefined;
+    const timer = setTimeout(() => setStatus({ type: "idle", message: "" }), 3000);
+    return () => clearTimeout(timer);
+  }, [status.type]);
+  // Shopify-style: the bar floats at the bottom centre while there is something to save (or a result to show).
+  const showBar = dirty || status.type !== "idle";
+
   const save = async () => {
     setStatus({ type: "saving", message: "" });
     if (warning.dirty) {
@@ -51,7 +60,7 @@ export default function SettingsPage({
   };
 
   return (
-    <Stack spacing={{ xs: 2, md: 3 }}>
+    <Stack spacing={{ xs: 2, md: 3 }} className="st-page">
       <PageHeader
         title="Settings"
         description={isAuthor ? "Your appearance, and the warning brand users see" : "Your appearance"}
@@ -70,16 +79,14 @@ export default function SettingsPage({
       />
       {isAuthor ? <ClientWarningSettings brands={authorBrands} warning={warning} /> : null}
 
-      <div className="st-savebar" role="region" aria-label="Save settings">
+      <div className={showBar ? "st-savebar is-on" : "st-savebar"} role="region" aria-label="Save settings" aria-hidden={!showBar}>
         <span className="st-savebar-note">
           {status.type === "error" ? (
             <Alert severity="error" sx={{ py: 0 }}>{status.message}</Alert>
           ) : status.type === "saved" && !dirty ? (
             <Alert severity="success" sx={{ py: 0 }}>{status.message}</Alert>
-          ) : dirty ? (
-            "You have unsaved changes."
           ) : (
-            "Everything is saved."
+            "Unsaved changes"
           )}
         </span>
         <Button onClick={discard} disabled={!dirty || status.type === "saving"}>

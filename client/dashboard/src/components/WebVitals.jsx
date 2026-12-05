@@ -2,6 +2,7 @@ import { memo, useState } from "react";
 import { Box, Link, Skeleton } from "@mui/material";
 import { Segmented } from "./datum/index.js";
 import { useDashboardWebVitalsData } from "../features/dashboard/widgetDataHooks.js";
+import { pageLink } from "../lib/pageUrl.js";
 
 const METRIC_TITLES = {
   FCP: "First Contentful Paint",
@@ -86,17 +87,8 @@ const WebVitals = ({
               ? empty("No top pages exist for this selection.")
               : topPages.map((page, idx) => {
                   const improved = page.change > 0;
-                  let cleanUrl = page.url.replace(
-                    /\/[a-z0-9-]+\.myshopify\.com(\/|$)/i,
-                    "/",
-                  );
-                  cleanUrl = cleanUrl.replace(/([^:]\/)\/+/g, "$1");
-                  let displayUrl = cleanUrl;
-                  try {
-                    displayUrl = new URL(cleanUrl).pathname;
-                  } catch {
-                    // keep the cleaned URL as-is
-                  }
+                  // label = the path ("/" for the home page); the link keeps the page's own host
+                  const { label: displayUrl, href: cleanUrl } = pageLink(page.url);
                   const unit =
                     metric !== "TTFB" && metric !== "SESSIONS" && metric !== "PERFORMANCE" ? "s" : "";
                   // Same direction logic as before: for sessions/performance up is good; for timings down is good.
@@ -108,7 +100,7 @@ const WebVitals = ({
                       <span className="dz-num dz-muted" style={{ width: 16, fontSize: 12 }}>{idx + 1}</span>
                       <div className="dz-mrow-l">
                         <Link
-                          href={cleanUrl}
+                          href={cleanUrl || undefined}
                           target="_blank"
                           rel="noopener noreferrer"
                           underline="hover"

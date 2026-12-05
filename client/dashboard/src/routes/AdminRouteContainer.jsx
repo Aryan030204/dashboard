@@ -23,8 +23,9 @@ export default function AdminRouteContainer({
   authorBrands,
   authorBrandKey,
   darkMode,
-  trafficSplitRules,
-  setTrafficSplitRules,
+  activeBrandKey,
+  trafficSplitConfig,
+  onTrafficSplitConfigSaved,
 }) {
   if (tab === "access") {
     return (
@@ -47,12 +48,10 @@ export default function AdminRouteContainer({
       <Suspense fallback={<SectionFallback count={1} height={220} />}>
         <Stack spacing={{ xs: 2, md: 3 }}>
           <TrafficSplitConfigPanel
-            rules={trafficSplitRules}
-            onAddRule={(rule) => setTrafficSplitRules((prev) => [...prev, rule])}
-            onRemoveRule={(id) =>
-              setTrafficSplitRules((prev) => prev.filter((r) => r.id !== id))
-            }
-            onClearRules={() => setTrafficSplitRules([])}
+            key={activeBrandKey}
+            brandKey={activeBrandKey}
+            config={trafficSplitConfig}
+            onSaved={onTrafficSplitConfigSaved}
           />
         </Stack>
       </Suspense>

@@ -100,6 +100,8 @@ async function resolveFromTenantRouter(brandKey) {
       user: data.user || "",
       password,
       timezone: resolveRouteTimezone(data.store_timezone, key),
+      // the Shopify shop (for links to store pages), when the tenant record has one
+      shopName: data.shop_name || null,
     };
     if (!route.host || !route.user || !route.password) {
       logger.error("[tenantRouterClient] incomplete route from tenant router", { brand: key });

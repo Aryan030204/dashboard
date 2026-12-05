@@ -194,6 +194,9 @@ function buildInventoryOosService({ now = () => Date.now(), loadNames = loadVari
     const durations = restockedInRange.map((e) => (e.b - e.s) / 60000);
     const summary = {
       currently_out_of_stock: openNow,
+      // out of stock when the range started (went out before it, back after it started or not yet), so that
+      // out_at_range_start + stock_outs_in_range - restocks_in_range = out of stock at the end of the range
+      out_at_range_start: episodes.filter((e) => e.s < rangeStartMs && (e.b === null || e.b >= rangeStartMs)).length,
       stock_outs_in_range: startedInRange.length,
       restocks_in_range: restockedInRange.length,
       units_restocked: restockedInRange.reduce((sum, e) => sum + (e.qty || 0), 0),

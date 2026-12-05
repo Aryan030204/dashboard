@@ -152,6 +152,7 @@ import {
   getDashboardSummary,
   getSummaryFilterOptions,
   doPost,
+  getTrafficSplitConfig,
 } from "./lib/api.js";
 import { initializeSessionTracking } from "./lib/sessionTracker.js";
 import {
@@ -235,7 +236,6 @@ const SESSION_TRACKING_ENABLED =
   "true";
 const AUTHOR_BRAND_STORAGE_KEY = "author_active_brand_v1";
 const THEME_MODE_KEY = "dashboard_theme_mode";
-const TRAFFIC_SPLIT_RULES_STORAGE_PREFIX = "traffic_split_rules_v1";
 const DRAWER_WIDTH = 260;
 
 function loadInitialThemeMode() {
@@ -403,7 +403,11 @@ export default function App() {
     loading: true,
   });
   const [utmOptions, setUtmOptions] = useState(null);
-  const [trafficSplitRules, setTrafficSplitRules] = useState([]);
+  // The brand's traffic split setup (custom buckets + rules), from the server. null until loaded, so the traffic split
+  // is not fetched once with no rules and again with them.
+  const [trafficSplitConfig, setTrafficSplitConfig] = useState(null);
+  const trafficSplitRules = trafficSplitConfig ? trafficSplitConfig.rules : null;
+  const trafficSplitBuckets = trafficSplitConfig ? trafficSplitConfig.buckets : null;
 
   // Track navigation direction for transitions
   const [direction, setDirection] = useState(0);
@@ -572,36 +576,22 @@ export default function App() {
     }
   }, [initialized, user, activeBrandKey]);
 
-  const trafficSplitRulesStorageKey = useMemo(() => {
-
-    const brand = (activeBrandKey || "GLOBAL").toString().trim().toUpperCase();
-    return `${TRAFFIC_SPLIT_RULES_STORAGE_PREFIX}_${brand}`;
-  }, [activeBrandKey]);
-
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(trafficSplitRulesStorageKey);
-      if (!raw) {
-        setTrafficSplitRules([]);
-        return;
-      }
-      const parsed = JSON.parse(raw);
-      setTrafficSplitRules(Array.isArray(parsed) ? parsed : []);
-    } catch {
-      setTrafficSplitRules([]);
+    if (!user || !activeBrandKey) {
+      setTrafficSplitConfig(null);
+      return undefined;
     }
-  }, [trafficSplitRulesStorageKey]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        trafficSplitRulesStorageKey,
-        JSON.stringify(trafficSplitRules || []),
-      );
-    } catch {
-      // Ignore storage write issues
-    }
-  }, [trafficSplitRulesStorageKey, trafficSplitRules]);
+    let cancelled = false;
+    setTrafficSplitConfig(null);
+    getTrafficSplitConfig(activeBrandKey).then((res) => {
+      if (cancelled) return;
+      // when the setup cannot be loaded, the traffic split still shows with the default buckets
+      setTrafficSplitConfig(res?.error ? { buckets: [], rules: [] } : res.data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, activeBrandKey]);
 
   const viewerPermissions = useMemo(() => {
     if (isAuthor) return ["all"];
@@ -2371,6 +2361,7 @@ export default function App() {
             viewerPermissions={viewerPermissions}
             funnelData={funnelData}
             trafficSplitRules={trafficSplitRules}
+            trafficSplitBuckets={trafficSplitBuckets}
             onRegisterActions={handleRegisterDashboardActions}
           />
         );
@@ -2503,8 +2494,9 @@ export default function App() {
             authorBrands={authorBrands}
             authorBrandKey={authorBrandKey}
             darkMode={darkMode}
-            trafficSplitRules={trafficSplitRules}
-            setTrafficSplitRules={setTrafficSplitRules}
+            activeBrandKey={activeBrandKey}
+            trafficSplitConfig={trafficSplitConfig}
+            onTrafficSplitConfigSaved={setTrafficSplitConfig}
           />
         );
       case "settings":

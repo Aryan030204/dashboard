@@ -59,6 +59,7 @@ export const fetchProductConversion = createAsyncThunk(
     return {
       rows: resp.rows,
       total_count: resp.total_count,
+      store_url: resp.store_url || null,
       page: resp.page || page,
       pageSize: resp.page_size || pageSize,
       sortBy,
@@ -237,6 +238,7 @@ const productConversionSlice = createSlice({
         state.currentRequestId = null;
         state.rows = action.payload.rows || [];
         state.totalCount = action.payload.total_count || 0;
+        state.storeUrl = action.payload.store_url || null;
         state.page = action.payload.page || 1;
         state.pageSize = action.payload.pageSize || state.pageSize;
         state.sortBy = action.payload.sortBy || state.sortBy;

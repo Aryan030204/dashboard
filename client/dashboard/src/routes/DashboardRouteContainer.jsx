@@ -176,6 +176,7 @@ export default function DashboardRouteContainer({
   viewerPermissions,
   funnelData,
   trafficSplitRules,
+  trafficSplitBuckets,
   onRegisterActions,
 }) {
   const [webVitalsMetric, setWebVitalsMetric] = useState("FCP");
@@ -507,12 +508,14 @@ export default function DashboardRouteContainer({
           query={trendMetricsQuery}
           compareMode={compareMode}
           mappingRules={trafficSplitRules}
+          customBuckets={trafficSplitBuckets}
         />
       ),
     [
       compareMode,
       dataRestrictionDescription,
       isLongRangeDashboard,
+      trafficSplitBuckets,
       trafficSplitRules,
       trendMetricsQuery,
     ],
@@ -949,6 +952,7 @@ export default function DashboardRouteContainer({
           getTrafficSourceSplit({
             ...trendMetricsQuery,
             mappingRules: trafficSplitRules,
+            customBuckets: trafficSplitBuckets,
           }),
           buildWebVitalsSnapshot(generalMetricsQuery, webVitalsMetric),
         ]);
@@ -1021,56 +1025,20 @@ export default function DashboardRouteContainer({
         mapHourlySeries("atc", "ATC Sessions", (m) => Number(m?.atc || 0)),
       ];
 
-      const trafficCategories = [
-        {
-          category: "meta",
-          label: "Meta",
-          sessions: Number(trafficSplit?.meta?.sessions || 0),
-          atc_sessions: Number(trafficSplit?.meta?.atc_sessions || 0),
-          delta_percent: trafficSplit?.meta?.delta ?? null,
-          atc_delta_percent: trafficSplit?.meta?.atc_delta ?? null,
-          sources: Array.isArray(trafficSplit?.meta_breakdown)
-            ? trafficSplit.meta_breakdown.map((src) => ({
-                source_name: src?.name || "",
-                sessions: Number(src?.sessions || 0),
-                atc_sessions: Number(src?.atc_sessions || 0),
-              }))
-            : [],
-        },
-        {
-          category: "google",
-          label: "Google",
-          sessions: Number(trafficSplit?.google?.sessions || 0),
-          atc_sessions: Number(trafficSplit?.google?.atc_sessions || 0),
-          delta_percent: trafficSplit?.google?.delta ?? null,
-          atc_delta_percent: trafficSplit?.google?.atc_delta ?? null,
-          sources: [],
-        },
-        {
-          category: "direct",
-          label: "Direct",
-          sessions: Number(trafficSplit?.direct?.sessions || 0),
-          atc_sessions: Number(trafficSplit?.direct?.atc_sessions || 0),
-          delta_percent: trafficSplit?.direct?.delta ?? null,
-          atc_delta_percent: trafficSplit?.direct?.atc_delta ?? null,
-          sources: [],
-        },
-        {
-          category: "others",
-          label: "Others",
-          sessions: Number(trafficSplit?.others?.sessions || 0),
-          atc_sessions: Number(trafficSplit?.others?.atc_sessions || 0),
-          delta_percent: trafficSplit?.others?.delta ?? null,
-          atc_delta_percent: trafficSplit?.others?.atc_delta ?? null,
-          sources: Array.isArray(trafficSplit?.others_breakdown)
-            ? trafficSplit.others_breakdown.map((src) => ({
-                source_name: src?.name || "",
-                sessions: Number(src?.sessions || 0),
-                atc_sessions: Number(src?.atc_sessions || 0),
-              }))
-            : [],
-        },
-      ];
+      // every bucket (the four defaults and the brand's own), each with its top sources
+      const trafficCategories = (Array.isArray(trafficSplit?.buckets) ? trafficSplit.buckets : []).map((bucket) => ({
+        category: bucket.id,
+        label: bucket.label,
+        sessions: Number(bucket.sessions || 0),
+        atc_sessions: Number(bucket.atc_sessions || 0),
+        delta_percent: bucket.delta ?? null,
+        atc_delta_percent: bucket.atc_delta ?? null,
+        sources: (bucket.sources || []).slice(0, 15).map((src) => ({
+          source_name: src?.name || "",
+          sessions: Number(src?.sessions || 0),
+          atc_sessions: Number(src?.atc_sessions || 0),
+        })),
+      }));
 
       const generatedAt = new Date().toISOString();
       const rows = [];
@@ -1361,6 +1329,7 @@ export default function DashboardRouteContainer({
     buildWebVitalsSnapshot,
     compareMode,
     generalMetricsQuery,
+    trafficSplitBuckets,
     trafficSplitRules,
     trendMetricsQuery,
     webVitalsMetric,

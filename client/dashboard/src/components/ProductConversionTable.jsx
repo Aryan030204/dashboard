@@ -35,6 +35,7 @@ import {
   ToggleButton,
   ToggleButtonGroup,
   Tooltip,
+  Link,
 } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
 import DownloadIcon from "@mui/icons-material/Download";
@@ -576,6 +577,8 @@ import {
   AccordionDetails,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
+import FilterAddBox from "./ui/FilterAddBox.jsx";
+import { storePageUrl } from "../lib/pageUrl.js";
 import DeleteIcon from "@mui/icons-material/Delete";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 
@@ -1156,29 +1159,6 @@ function DetailedFilterPanel({
             </Typography>
           </AccordionSummary>
           <AccordionDetails sx={{ p: 1 }}>
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "flex-end",
-                mb: 1,
-              }}
-            >
-              <Tooltip title="Add New Filter">
-                <IconButton
-                  size="small"
-                  onClick={() => setShowAddForm(!showAddForm)}
-                  color={showAddForm ? "primary" : "default"}
-                  sx={{
-                    bgcolor: showAddForm ? "action.selected" : "transparent",
-                    border: "1px solid",
-                    borderColor: "divider",
-                  }}
-                >
-                  <AddIcon fontSize="small" />
-                </IconButton>
-              </Tooltip>
-            </Box>
 
             {/* Add Filter Form */}
             <Collapse in={showAddForm} unmountOnExit>
@@ -1300,26 +1280,11 @@ function DetailedFilterPanel({
               </Card>
             </Collapse>
 
-            {/* Active Filters List */}
-            {filters.length === 0 && !showAddForm ? (
-              <Box
-                sx={{
-                  p: 3,
-                  textAlign: "center",
-                  bgcolor: "action.hover",
-                  borderRadius: 2,
-                  border: "1px dashed",
-                  borderColor: "divider",
-                }}
-              >
-                <Typography variant="body2" color="text.secondary">
-                  No active filters
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  Click + to add one
-                </Typography>
-              </Box>
-            ) : (
+            {/* Active Filters List: the dashed area opens (or closes) the add form */}
+            {filters.length === 0 || showAddForm ? (
+              <FilterAddBox hasFilters={filters.length > 0} formOpen={showAddForm} onToggle={() => setShowAddForm(!showAddForm)} />
+            ) : null}
+            {filters.length === 0 ? null : (
               <Box sx={{ maxHeight: 200, overflowY: "auto", pr: 0.5 }}>
                 <Stack spacing={1}>
                   {filters.map((f, idx) => {
@@ -1380,6 +1345,9 @@ function DetailedFilterPanel({
                 </Stack>
               </Box>
             )}
+            {filters.length > 0 && !showAddForm ? (
+              <FilterAddBox hasFilters formOpen={false} onToggle={() => setShowAddForm(true)} />
+            ) : null}
           </AccordionDetails>
         </Accordion>
         )}
@@ -1422,7 +1390,26 @@ function DetailedFilterPanel({
 
 // Phone layout for the landing pages: the SAME rows the table shows, as a compact list.
 // Rendered only when the page's existing `isMobile` check is true; desktop keeps the table untouched.
-function MobileLandingList({ rows, format, status }) {
+// A landing page as a link to that page on the brand's store, opened in a new tab; plain text when the store is unknown.
+function PageLink({ path, storeUrl }) {
+  const href = storePageUrl(storeUrl, path);
+  if (!path) return "—";
+  if (!href) return path;
+  return (
+    <Link
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      underline="hover"
+      color="inherit"
+      onClick={(event) => event.stopPropagation()}
+    >
+      {path}
+    </Link>
+  );
+}
+
+function MobileLandingList({ rows, format, status, storeUrl }) {
   if (!rows.length) {
     return status === "loading" ? (
       <Box sx={{ minHeight: 160 }} />
@@ -1437,7 +1424,7 @@ function MobileLandingList({ rows, format, status }) {
         return (
           <li key={`${row.landing_page_path || "path"}-${idx}`} className="dz-mrow">
             <div className="dz-mrow-l">
-              <div className="dz-mrow-t dz-mono">{row.landing_page_path || "—"}</div>
+              <div className="dz-mrow-t dz-mono"><PageLink path={row.landing_page_path} storeUrl={storeUrl} /></div>
               <div className="dz-mrow-s">
                 <span>ATC {format("atc_rate", row)}</span>
                 <span>
@@ -1460,6 +1447,7 @@ function MobileLandingList({ rows, format, status }) {
 
 const MemoizedTable = memo(
   ({
+    storeUrl,
     columns,
     rows,
     status,
@@ -1544,7 +1532,7 @@ const MemoizedTable = memo(
                 const value = col.format ? col.format(raw) : formatNumber(raw);
                 const display =
                   col.id === "landing_page_path"
-                    ? row.landing_page_path || "—"
+                    ? <PageLink path={row.landing_page_path} storeUrl={storeUrl} />
                     : value;
 
                 let delta = null;
@@ -2739,6 +2727,7 @@ export default function ProductConversionTable({
               <TableContainer sx={{ flex: 1, overflow: "auto", ...(isMobile ? { position: "relative" } : {}) }}>
                 {isMobile ? (
                   <MobileLandingList
+                    storeUrl={productState.storeUrl}
                     rows={rows}
                     status={status}
                     format={(id, row) => {
@@ -2749,6 +2738,7 @@ export default function ProductConversionTable({
                   />
                 ) : (
                 <MemoizedTable
+                  storeUrl={productState.storeUrl}
                   columns={visibleColumns}
                   rows={rows}
                   status={status}

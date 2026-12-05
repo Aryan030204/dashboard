@@ -3,6 +3,7 @@ const {
   buildProductConversionService,
 } = require('../../services/productConversionService');
 const { resolveShopSubdomain } = require('../../shared/utils/shop');
+const { storeBaseUrl } = require('../../shared/utils/storeUrl');
 const {
   buildInventoryOosService,
   normalizeOosTrendRequest,
@@ -124,7 +125,9 @@ function buildProductConversionController() {
           await productConversionService.getProductConversion({ 
             ...spec, 
             conn,
-            resolveShopSubdomain
+            resolveShopSubdomain,
+            // base address of the store, so the table can link each page
+            storeUrl: storeBaseUrl(req.brandKey, req.tenantRoute?.shopName),
           }),
         );
       } catch (e) {

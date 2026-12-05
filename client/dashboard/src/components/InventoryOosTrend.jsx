@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import dayjs from "dayjs";
 import {
   Autocomplete,
   Box,
@@ -62,6 +63,14 @@ const SERIES = [
   { key: "restocked", name: "Back in stock", color: COLORS.restocked },
 ];
 const nfInt = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
+
+// The note under "Out of stock now": how the number adds up from the range (out at its start, plus went out, minus
+// came back). Only when the range ends today; for an earlier range "now" and the end of the range are not the same day.
+function outNowHint(summary, range, fallback) {
+  const atStart = summary?.out_at_range_start;
+  if (atStart === undefined || atStart === null || range.end !== dayjs().format("YYYY-MM-DD")) return fallback;
+  return `${nfInt.format(atStart)} at start · +${nfInt.format(summary.stock_outs_in_range)} −${nfInt.format(summary.restocks_in_range)}`;
+}
 
 // One cell of the summary strip: small label, the figure, and a one-line note.
 function Stat({ label, value, hint }) {
@@ -528,7 +537,7 @@ function InventoryOosTrend({ brandKey, range, onRangeChange, selectedProduct = n
               <Stat
                 label="Out of stock now"
                 value={summary ? nfInt.format(summary.currently_out_of_stock) : "-"}
-                hint={variantId ? "this variant" : productId ? "variants of this product" : "variants"}
+                hint={outNowHint(summary, range, variantId ? "this variant" : productId ? "variants of this product" : "variants")}
               />
               <Stat
                 label="Went out of stock"

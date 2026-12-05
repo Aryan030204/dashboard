@@ -39,6 +39,7 @@ import {
 } from "@mui/material";
 import { CalendarDays, ChevronDown } from "lucide-react";
 import AddIcon from "@mui/icons-material/Add";
+import FilterAddBox from "./ui/FilterAddBox.jsx";
 import DeleteIcon from "@mui/icons-material/Delete";
 import DownloadIcon from "@mui/icons-material/Download";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
@@ -2109,27 +2110,6 @@ export default function DailyFunnelPanel({
               </Typography>
             </AccordionSummary>
             <AccordionDetails sx={{ p: 1 }}>
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "flex-end",
-                  mb: 1,
-                }}
-              >
-                <IconButton
-                  size="small"
-                  onClick={() => setShowUtmFilterForm((current) => !current)}
-                  color={showUtmFilterForm ? "primary" : "default"}
-                  sx={{
-                    bgcolor: showUtmFilterForm ? "action.selected" : "transparent",
-                    border: "1px solid",
-                    borderColor: "divider",
-                  }}
-                >
-                  <AddIcon fontSize="small" />
-                </IconButton>
-              </Box>
 
               <Collapse in={showUtmFilterForm} unmountOnExit>
                 <Card
@@ -2217,24 +2197,12 @@ export default function DailyFunnelPanel({
                 </Card>
               </Collapse>
 
-              {utmFilters.length === 0 && !showUtmFilterForm ? (
-                <Box
-                  sx={{
-                    p: 3,
-                    textAlign: "center",
-                    bgcolor: "action.hover",
-                    borderRadius: 2,
-                    border: "1px dashed",
-                    borderColor: "divider",
-                  }}
-                >
-                  <Typography variant="body2" color="text.secondary">
-                    No active filters
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Click + to add one
-                  </Typography>
-                </Box>
+              {utmFilters.length === 0 || showUtmFilterForm ? (
+                <FilterAddBox
+                  hasFilters={utmFilters.length > 0}
+                  formOpen={showUtmFilterForm}
+                  onToggle={() => setShowUtmFilterForm((current) => !current)}
+                />
               ) : null}
 
               {utmFilters.length > 0 ? (
@@ -2305,6 +2273,9 @@ export default function DailyFunnelPanel({
                     Clear All Filters
                   </Button>
                 </Stack>
+              ) : null}
+              {utmFilters.length > 0 && !showUtmFilterForm ? (
+                <FilterAddBox hasFilters formOpen={false} onToggle={() => setShowUtmFilterForm(true)} />
               ) : null}
             </AccordionDetails>
           </Accordion>

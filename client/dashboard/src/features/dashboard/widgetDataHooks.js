@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { useEffect, useMemo, useState } from "react";
+import { percentChange } from "../../lib/percentChange.js";
 import dayjs from "dayjs";
 import { useAppSelector } from "../../state/hooks.js";
 import { useDashboardDataApi } from "./DashboardDataProvider.jsx";
@@ -739,7 +740,8 @@ export function useDashboardKpiData({
   };
 }
 
-export function useDashboardTrafficSourceSplitData({ query, mappingRules = [] }) {
+// mappingRules / customBuckets: the brand's traffic split setup; mappingRules null = still loading it, wait.
+export function useDashboardTrafficSourceSplitData({ query, mappingRules = [], customBuckets = [] }) {
   const { getTrafficSourceSplit } = useDashboardDataApi();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
@@ -760,8 +762,15 @@ export function useDashboardTrafficSourceSplitData({ query, mappingRules = [] })
       };
     }
 
+    if (mappingRules === null) {
+      setLoading(true);
+      return () => {
+        cancelled = true;
+      };
+    }
+
     setLoading(true);
-    getTrafficSourceSplit({ ...query, mappingRules })
+    getTrafficSourceSplit({ ...query, mappingRules, customBuckets })
       .then((res) => {
         if (!cancelled) {
           setData(res);
@@ -775,7 +784,7 @@ export function useDashboardTrafficSourceSplitData({ query, mappingRules = [] })
     return () => {
       cancelled = true;
     };
-  }, [getTrafficSourceSplit, hasActiveProductTypeFilter, mappingRules, query]);
+  }, [customBuckets, getTrafficSourceSplit, hasActiveProductTypeFilter, mappingRules, query]);
 
   return { loading, data };
 }
@@ -979,6 +988,8 @@ export function useDashboardModeOfPaymentData({
               value: displayValue,
               percent: currPct.toFixed(1),
               delta: Math.round(delta),
+              // orders (or sales) of this payment type vs the previous window, same hour cut-off; null = nothing to compare
+              change: comparePrev ? percentChange(compareCurrVal, prevVal) : null,
               color,
               formattedValue: isValue
                 ? formatConvertedAmount(displayValue, {

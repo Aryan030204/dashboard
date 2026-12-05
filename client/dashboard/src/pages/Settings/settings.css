@@ -14,5 +14,9 @@
 
 .st-preview { padding: 10px 12px; border-radius: var(--dz-r-control); border: 1px dashed var(--dz-line-2); background: var(--dz-sunk); }
 
-.st-savebar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 12px 18px; border: 1px solid var(--dz-line); border-radius: var(--dz-r-panel); background: var(--dz-panel); box-shadow: var(--dz-shadow); }
-.st-savebar-note { margin-right: auto; font-size: 13px; color: var(--dz-muted); }
+.st-page { padding-bottom: 96px; }
+.st-savebar { position: fixed; left: 50%; bottom: 24px; z-index: 1400; display: flex; align-items: center; gap: 10px; width: max-content; max-width: calc(100vw - 32px); padding: 8px 8px 8px 18px; border: 1px solid var(--dz-line-2); border-radius: 999px; background: var(--dz-panel); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28); transform: translate(-50%, 140%); opacity: 0; pointer-events: none; transition: transform 0.22s ease, opacity 0.22s ease; }
+.st-savebar.is-on { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+.st-savebar .MuiButton-root { border-radius: 999px; }
+.st-savebar .MuiAlert-root { background: transparent; padding: 0; }
+.st-savebar-note { margin-right: 8px; font-size: 13px; font-weight: 600; color: var(--dz-text); white-space: nowrap; }

@@ -1119,6 +1119,7 @@ function buildProductConversionService() {
         total_count: sorted.length,
         rows: paged,
         sort: { by: spec.sortBy, dir: spec.sortDir.toLowerCase() },
+        store_url: spec.storeUrl || null,
         lost_revenue_available: lost.available,
       };
     }
@@ -1149,6 +1150,7 @@ function buildProductConversionService() {
         total_count: totalCount,
         rows: enriched,
         sort: { by: spec.sortBy, dir: spec.sortDir.toLowerCase() },
+        store_url: spec.storeUrl || null,
       };
     }
 
@@ -1177,6 +1179,7 @@ function buildProductConversionService() {
       total_count: sorted.length,
       rows: paged,
       sort: { by: spec.sortBy, dir: spec.sortDir.toLowerCase() },
+      store_url: spec.storeUrl || null,
     };
   }
 

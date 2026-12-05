@@ -114,6 +114,7 @@ describe("getOosTrend: daily", () => {
     const out = await service().getOosTrend({ ...args, conn: fakeConn({ open: 2 }) });
     expect(out.summary).toEqual({
       currently_out_of_stock: 2,
+      out_at_range_start: 0,
       stock_outs_in_range: 3,
       restocks_in_range: 1,
       units_restocked: 9137,
@@ -127,6 +128,22 @@ describe("getOosTrend: daily", () => {
     const out = await service().getOosTrend({ ...args, conn: fakeConn({ rows, open: 1 }) });
     expect(out.buckets.map((b) => [b.oos_count, b.new_oos])).toEqual([[1, 0], [1, 0]]);
     expect(out.summary.stock_outs_in_range).toBe(0);
+    expect(out.summary.out_at_range_start).toBe(1);
+  });
+
+  test("out at the start of the range + went out - came back = out at the end of it", async () => {
+    const rows = [
+      // out before the range, still out
+      { id: 1, product_id: "1", variant_id: "11", oos_at: "2026-10-20 05:00:00", back_at: null, start_quantity: 0, recovery_quantity: null },
+      // out before the range, back during it
+      { id: 2, product_id: "1", variant_id: "12", oos_at: "2026-10-21 05:00:00", back_at: "2026-11-03 06:00:00", start_quantity: 0, recovery_quantity: 5 },
+      // out during the range, still out
+      { id: 3, product_id: "2", variant_id: "21", oos_at: "2026-11-03 07:00:00", back_at: null, start_quantity: 0, recovery_quantity: null },
+    ];
+    const out = await service().getOosTrend({ ...args, conn: fakeConn({ rows, open: 2 }) });
+    const { out_at_range_start: atStart, stock_outs_in_range: wentOut, restocks_in_range: cameBack, currently_out_of_stock: now } = out.summary;
+    expect([atStart, wentOut, cameBack]).toEqual([2, 1, 1]);
+    expect(atStart + wentOut - cameBack).toBe(now);
   });
 
   test("days in the future have no count", async () => {
