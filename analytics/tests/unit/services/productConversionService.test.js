@@ -470,8 +470,14 @@ describe("productConversionService", () => {
     expect(response.rows[0].doh).toBe(50);
   });
 
-  describe("collection/PLP CVR (V1)", () => {
+  describe("landing-page CVR (collection / store page / homepage)", () => {
     const COLLECTION_TABLE = "mv_collection_sessions_by_path_daily";
+    const PAGE_TABLE = "mv_page_sessions_by_path_daily";
+    const HOMEPAGE_TABLE = "mv_homepage_sessions_daily";
+    const PATH_KEY =
+      "(CASE WHEN TRIM(TRAILING '/' FROM s.landing_page_path) = '' THEN '/' ELSE LOWER(TRIM(TRAILING '/' FROM s.landing_page_path)) END)";
+    const RANGE = ["2026-04-01", "2026-04-07"];
+    const PREV = ["2026-03-01", "2026-03-07"];
 
     function setup(rowsForQuery) {
       jest.useFakeTimers().setSystemTime(new Date("2026-04-10T06:30:00Z"));
@@ -494,64 +500,61 @@ describe("productConversionService", () => {
         ...extra,
       }).spec;
 
-    test("sessions-based listing reads the collection aggregate in the same single query", async () => {
+    const missingTable = (table) =>
+      Object.assign(new Error("wrapped"), {
+        original: { code: "ER_NO_SUCH_TABLE", errno: 1146, message: `Table 'brand.${table}' doesn't exist` },
+      });
+
+    test("sessions-based listing reads all three aggregates in the same single query", async () => {
       const { service, conn, calls } = setup();
       await service.getProductConversion({ ...request(service), conn });
 
       expect(calls).toHaveLength(1);
       const sql = calls[0].sql;
-      expect(sql).toContain("collection_cvr_60d AS (");
+      expect(sql).toContain("landing_cvr_60d AS (");
       expect(sql).toContain(`FROM ${COLLECTION_TABLE}`);
-      // joined only for rows without a product, on the normalized path key
-      expect(sql).toContain(
-        "LEFT JOIN collection_cvr_60d cc ON s.product_id IS NULL AND cc.collection_path = LOWER(TRIM(TRAILING '/' FROM s.landing_page_path))",
-      );
+      expect(sql).toContain(`FROM ${PAGE_TABLE}`);
+      expect(sql).toContain(`FROM ${HOMEPAGE_TABLE}`);
+      expect(sql).toContain("'/' AS landing_path");
+      // joined only for rows without a product, on the normalized path key ("/" kept for the homepage)
+      expect(sql).toContain(`LEFT JOIN landing_cvr_60d cc ON s.product_id IS NULL AND cc.landing_path = ${PATH_KEY}`);
       expect(sql).toContain("COALESCE(o.orders, cc.orders, 0) AS orders");
       expect(calls[0].replacements).toEqual([
-        "2026-04-01", "2026-04-07", // orders_60d
-        "2026-04-01", "2026-04-07", // ci_60d
-        "2026-04-01", "2026-04-07", // sessions_60d
-        "2026-04-01", "2026-04-07", // collection_cvr_60d
+        ...RANGE, // orders_60d
+        ...RANGE, // ci_60d
+        ...RANGE, // sessions_60d
+        ...RANGE, // landing_cvr_60d: collection
+        ...RANGE, // landing_cvr_60d: page
+        ...RANGE, // landing_cvr_60d: homepage
       ]);
     });
 
-    test("collection CVR comes from the aggregate: orders / sessions * 100, PDP expression kept on the other branch", async () => {
+    test("landing CVR comes from the aggregate: orders / sessions * 100, PDP expression kept on the other branch", async () => {
       const { service, conn, calls } = setup();
       await service.getProductConversion({ ...request(service), conn });
 
       const sql = calls[0].sql;
-      expect(sql).toContain("WHEN cc.collection_path IS NOT NULL");
+      expect(sql).toContain("WHEN cc.landing_path IS NOT NULL");
       expect(sql).toContain("ROUND(cc.orders / cc.sessions * 100, 4)");
-      // the PDP branch is the unchanged product-based formula
       expect(sql).toContain("WHEN s.sessions > 0 THEN ROUND(COALESCE(o.orders, 0) / s.sessions * 100, 4)");
-      // collection rows never use a product_id join for orders
       expect(sql).not.toContain("cc.product_id");
     });
 
-    test("a collection row is returned as-is: 1000 sessions, 50 orders, CVR 5", async () => {
+    test.each([
+      ["/collections/shoes", 1000, 50, 5],
+      ["/pages/diwali-offer", 400, 8, 2],
+      ["/", 2000, 30, 1.5],
+    ])("a %s row is returned as-is", async (path, sessions, orders, cvr) => {
       const { service, conn } = setup(() => [
-        {
-          product_id: null,
-          landing_page_path: "/collections/shoes",
-          sessions: 1000,
-          atc: 200,
-          atc_rate: 20,
-          ci_events: 0,
-          checkout_rate: 0,
-          orders: 50,
-          sales: 0,
-          cvr: 5,
-          total_count: 1,
-        },
+        { product_id: null, landing_page_path: path, sessions, atc: 0, atc_rate: 0, ci_events: 0, checkout_rate: 0, orders, sales: 0, cvr, total_count: 1 },
       ]);
       const response = await service.getProductConversion({ ...request(service), conn });
-
       expect(response.rows[0]).toEqual(
-        expect.objectContaining({ product_id: null, landing_page_path: "/collections/shoes", sessions: 1000, orders: 50, cvr: 5 }),
+        expect.objectContaining({ product_id: null, landing_page_path: path, sessions, orders, cvr }),
       );
     });
 
-    test("compare mode adds previous_collection_cvr and keeps parameters in SQL text order", async () => {
+    test("compare mode adds previous_landing_cvr and keeps parameters in SQL text order", async () => {
       const { service, conn, calls } = setup();
       await service.getProductConversion({
         ...request(service, { compare_start: "2026-03-01", compare_end: "2026-03-07" }),
@@ -560,22 +563,18 @@ describe("productConversionService", () => {
 
       const sql = calls[0].sql;
       expect(calls).toHaveLength(1);
-      expect(sql).toContain("previous_collection_cvr AS (");
-      expect(sql).toContain("LEFT JOIN previous_collection_cvr pcc ON s.product_id IS NULL");
+      expect(sql).toContain("previous_landing_cvr AS (");
+      expect(sql).toContain("LEFT JOIN previous_landing_cvr pcc ON s.product_id IS NULL");
       expect(sql).toContain("COALESCE(po.orders, pcc.orders, 0) AS prev_orders");
       expect(calls[0].replacements).toEqual([
-        "2026-04-01", "2026-04-07", // orders_60d
-        "2026-04-01", "2026-04-07", // ci_60d
-        "2026-04-01", "2026-04-07", // sessions_60d
-        "2026-04-01", "2026-04-07", // collection_cvr_60d
-        "2026-03-01", "2026-03-07", // previous_orders
-        "2026-03-01", "2026-03-07", // previous_ci
-        "2026-03-01", "2026-03-07", // previous_sessions
-        "2026-03-01", "2026-03-07", // previous_collection_cvr
+        ...RANGE, ...RANGE, ...RANGE, // orders_60d, ci_60d, sessions_60d
+        ...RANGE, ...RANGE, ...RANGE, // landing_cvr_60d (collection, page, homepage)
+        ...PREV, ...PREV, ...PREV, // previous_orders, previous_ci, previous_sessions
+        ...PREV, ...PREV, ...PREV, // previous_landing_cvr (collection, page, homepage)
       ]);
     });
 
-    test("product-type (PDP mapping base) path is unchanged: no collection CTE or join", async () => {
+    test("product-type (PDP mapping base) path is unchanged: no landing CTE or join", async () => {
       const { service, conn, calls } = setup();
       await service.getProductConversion({
         ...request(service, { product_types: JSON.stringify(["Bundle"]) }),
@@ -584,44 +583,59 @@ describe("productConversionService", () => {
 
       const sql = calls[0].sql;
       expect(sql).toContain("FROM product_landing_mapping m");
-      expect(sql).not.toContain("collection_cvr_60d");
-      expect(sql).not.toContain(COLLECTION_TABLE);
+      expect(sql).not.toContain("landing_cvr_60d");
+      for (const table of [COLLECTION_TABLE, PAGE_TABLE, HOMEPAGE_TABLE]) expect(sql).not.toContain(table);
       expect(sql).toContain("COALESCE(o.orders, 0) AS orders");
       expect(calls[0].replacements).toHaveLength(6 + 1); // 3 CTE ranges + product_types filter
     });
 
-    test("cvr / orders filters use the same collection-aware expression as the select list", async () => {
+    test("cvr / orders filters use the same landing-aware expression as the select list", async () => {
       const { service, conn, calls } = setup();
       await service.getProductConversion({
         ...request(service, { filters: JSON.stringify([{ field: "cvr", operator: "gt", value: 1 }]) }),
         conn,
       });
 
-      const where = calls[0].sql.slice(calls[0].sql.indexOf("WHERE (CASE WHEN cc.collection_path"));
-      expect(where).toContain("cc.collection_path IS NOT NULL");
+      const where = calls[0].sql.slice(calls[0].sql.indexOf("WHERE (CASE WHEN cc.landing_path"));
+      expect(where).toContain("cc.landing_path IS NOT NULL");
       expect(where).toContain("cc.orders / cc.sessions * 100");
     });
 
-    test("falls back to the legacy SQL when the collection table does not exist yet", async () => {
-      const missing = Object.assign(new Error("wrapped"), {
-        original: {
-          code: "ER_NO_SUCH_TABLE",
-          errno: 1146,
-          message: `Table 'brand.${COLLECTION_TABLE}' doesn't exist`,
-        },
+    test("page type filters: Page = /pages/..., Homepage = /", async () => {
+      const { service, conn, calls } = setup();
+      await service.getProductConversion({
+        ...request(service, { page_types: JSON.stringify(["Page", "Homepage"]) }),
+        conn,
       });
+      expect(calls[0].sql).toContain("(s.landing_page_path LIKE '/pages/%' OR s.landing_page_path = '/')");
+    });
+
+    test("an aggregate not created yet is left out; the others are still used", async () => {
       const { service, conn, calls } = setup((sql, callNumber) => {
-        if (callNumber === 1) throw missing;
+        if (callNumber === 1) throw missingTable(HOMEPAGE_TABLE);
+        return [];
+      });
+      await service.getProductConversion({ ...request(service), conn });
+
+      expect(calls).toHaveLength(2);
+      expect(calls[1].sql).toContain(`FROM ${COLLECTION_TABLE}`);
+      expect(calls[1].sql).toContain(`FROM ${PAGE_TABLE}`);
+      expect(calls[1].sql).not.toContain(HOMEPAGE_TABLE);
+      expect(calls[1].replacements).toHaveLength(6 + 4); // 3 base ranges + 2 aggregates
+    });
+
+    test("falls back to the legacy SQL when none of the aggregates exist yet", async () => {
+      const order = [COLLECTION_TABLE, PAGE_TABLE, HOMEPAGE_TABLE];
+      const { service, conn, calls } = setup((sql, callNumber) => {
+        if (callNumber <= 3) throw missingTable(order[callNumber - 1]);
         return [{ product_id: "p1", landing_page_path: "/products/a", sessions: 10, atc: 1, atc_rate: 10, ci_events: 0, checkout_rate: 0, orders: 1, sales: 5, cvr: 10, total_count: 1 }];
       });
       const response = await service.getProductConversion({ ...request(service), conn });
 
-      expect(calls).toHaveLength(2);
-      expect(calls[0].sql).toContain("collection_cvr_60d");
-      expect(calls[1].sql).not.toContain("collection_cvr_60d");
-      expect(calls[1].sql).not.toContain(COLLECTION_TABLE);
-      expect(calls[1].sql).toContain("COALESCE(o.orders, 0) AS orders");
-      expect(calls[1].replacements).toHaveLength(6); // legacy parameter list
+      expect(calls).toHaveLength(4);
+      expect(calls[3].sql).not.toContain("landing_cvr_60d");
+      expect(calls[3].sql).toContain("COALESCE(o.orders, 0) AS orders");
+      expect(calls[3].replacements).toHaveLength(6); // legacy parameter list
       expect(response.rows[0]).toEqual(expect.objectContaining({ product_id: "p1", cvr: 10 }));
     });
 
@@ -637,7 +651,7 @@ describe("productConversionService", () => {
       expect(calls).toHaveLength(1);
     });
 
-    test("a missing table other than the collection aggregate is not retried", async () => {
+    test("a missing table other than the landing aggregates is not retried", async () => {
       const other = Object.assign(new Error("x"), {
         original: { code: "ER_NO_SUCH_TABLE", errno: 1146, message: "Table 'brand.hourly_product_sessions' doesn't exist" },
       });
@@ -649,12 +663,12 @@ describe("productConversionService", () => {
       expect(calls).toHaveLength(1);
     });
 
-    test("csv export also carries the collection aggregate", async () => {
+    test("csv export also carries the landing aggregates", async () => {
       const { service, conn, calls } = setup();
       await service.getProductConversionCsv({ ...request(service), conn });
 
       expect(calls).toHaveLength(1);
-      expect(calls[0].sql).toContain("collection_cvr_60d AS (");
+      expect(calls[0].sql).toContain("landing_cvr_60d AS (");
     });
   });
 });

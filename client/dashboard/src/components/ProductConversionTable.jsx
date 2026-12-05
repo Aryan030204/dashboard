@@ -666,7 +666,7 @@ function DetailedFilterPanel({
     }
   };
 
-  const PAGE_TYPES = ["Product", "Collection"];
+  const PAGE_TYPES = ["Product", "Collection", "Page", "Homepage"];
 
   // State for new filter creation
   const [showAddForm, setShowAddForm] = useState(false);
@@ -2627,7 +2627,7 @@ export default function ProductConversionTable({
             "&::-webkit-scrollbar": { display: "none" },
           }}
         >
-          {/* Page Types (Product/Collection) */}
+          {/* Page Types (Product/Collection/Page/Homepage) */}
           {(pageTypes || []).map((type) => (
             <Grow key={`page-type-${type}`} in={true}>
               <div>
