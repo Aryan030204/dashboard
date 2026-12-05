@@ -1,5 +1,6 @@
 import { Segmented } from './datum/index.js';
-import { useState, useMemo, useCallback, memo } from 'react';
+import { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, memo } from 'react';
+import { createPortal } from 'react-dom';
 import { Skeleton } from '@mui/material';
 import { Doughnut } from 'react-chartjs-2';
 import { Chart as ChartJS, ArcElement, Tooltip as ChartTooltip } from 'chart.js';
@@ -16,7 +17,9 @@ const EMPTY = [];
 
 // Hover card for one bucket: its total, change, and the traffic sources in it. Rendered by React (not innerHTML):
 // source names come from visitors' utm parameters.
-function BucketTooltip({ bucket, metric, total, showChange, x, y, chartWidth }) {
+// x / y: the cursor in viewport coordinates. Drawn on <body> (position: fixed) so the panel never clips it; flips above
+// the cursor when there is no room below.
+function BucketTooltip({ bucket, metric, total, showChange, x, y }) {
     const value = Number(bucket[metric] || 0);
     const prev = Number(metric === 'sessions' ? bucket.prev_sessions : bucket.prev_atc_sessions) || 0;
     const change = metric === 'sessions' ? bucket.delta : bucket.atc_delta;
@@ -25,12 +28,20 @@ function BucketTooltip({ bucket, metric, total, showChange, x, y, chartWidth }) 
         .sort((a, b) => Number(b[metric] || 0) - Number(a[metric] || 0));
     const shown = sources.slice(0, TOOLTIP_SOURCES);
     const width = 230;
-    const left = Math.max(0, Math.min(x - width / 2, chartWidth - width));
-    return (
+    const ref = useRef(null);
+    const [height, setHeight] = useState(0);
+    useLayoutEffect(() => {
+        if (ref.current) setHeight(ref.current.offsetHeight);
+    }, [bucket, metric]);
+    const left = Math.max(8, Math.min(x - width / 2, window.innerWidth - width - 8));
+    const below = y + 14;
+    const top = below + height > window.innerHeight - 8 ? Math.max(8, y - 14 - height) : below;
+    return createPortal(
         <div
+            ref={ref}
             role="tooltip"
             style={{
-                position: 'absolute', left, top: y + 12, width, zIndex: 5, pointerEvents: 'none',
+                position: 'fixed', left, top, width, zIndex: 1500, pointerEvents: 'none',
                 background: 'var(--dz-panel)', color: 'var(--dz-text)',
                 border: '1px solid var(--dz-line)', borderRadius: 10, padding: '10px 12px',
                 boxShadow: '0 8px 24px rgba(0,0,0,0.16)', fontSize: 12,
@@ -68,7 +79,8 @@ function BucketTooltip({ bucket, metric, total, showChange, x, y, chartWidth }) 
             {sources.length > shown.length ? (
                 <div className="dz-muted" style={{ fontSize: 11, marginTop: 2 }}>+{sources.length - shown.length} more</div>
             ) : null}
-        </div>
+        </div>,
+        document.body,
     );
 }
 
@@ -77,6 +89,13 @@ export default memo(function TrafficSourceSplit({ query, mappingRules = EMPTY, c
     const [hover, setHover] = useState(null); // { index, x, y, width } while a slice is hovered
 
     const { loading, data } = useDashboardTrafficSourceSplitData({ query, mappingRules, customBuckets });
+
+    useEffect(() => {
+        if (!hover) return undefined;
+        const hide = () => setHover(null);
+        window.addEventListener('scroll', hide, true);
+        return () => window.removeEventListener('scroll', hide, true);
+    }, [hover]);
 
     const validData = data && !data.error && Array.isArray(data.buckets);
     // Custom buckets with no traffic in either window stay out of the chart and legend.
@@ -117,9 +136,10 @@ export default memo(function TrafficSourceSplit({ query, mappingRules = EMPTY, c
             return;
         }
         const index = tooltip.dataPoints[0].dataIndex;
-        const x = Math.round(chart.canvas.offsetLeft + tooltip.caretX);
-        const y = Math.round(chart.canvas.offsetTop + tooltip.caretY);
-        setHover((prev) => (prev && prev.index === index && prev.x === x && prev.y === y ? prev : { index, x, y, width: chart.width }));
+        const box = chart.canvas.getBoundingClientRect();
+        const x = Math.round(box.left + tooltip.caretX);
+        const y = Math.round(box.top + tooltip.caretY);
+        setHover((prev) => (prev && prev.index === index && prev.x === x && prev.y === y ? prev : { index, x, y }));
     }, []);
 
     const options = useMemo(() => ({
@@ -194,7 +214,6 @@ export default memo(function TrafficSourceSplit({ query, mappingRules = EMPTY, c
                                     showChange={!isToday}
                                     x={hover.x}
                                     y={hover.y}
-                                    chartWidth={hover.width}
                                 />
                             ) : null}
                         </div>

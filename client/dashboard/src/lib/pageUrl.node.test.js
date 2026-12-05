@@ -16,6 +16,21 @@ test("a product page keeps its host in the link and shows only the path", () => 
   });
 });
 
+test("a store host stuck inside the path is dropped from label and link", () => {
+  assert.deepEqual(pageLink("https://blabliblulife.com/pypyyn-d1.myshopify.com/products/build-your-own-box"), {
+    label: "/products/build-your-own-box",
+    href: "https://blabliblulife.com/products/build-your-own-box",
+  });
+  assert.deepEqual(pageLink("https://blabliblulife.com/pypyyn-d1.myshopify.com/"), { label: "/", href: "https://blabliblulife.com/" });
+  assert.deepEqual(pageLink("https://x.myshopify.com/www.brand.co.in/collections/all"), {
+    label: "/collections/all",
+    href: "https://x.myshopify.com/collections/all",
+  });
+  // ordinary paths with dots stay
+  assert.equal(pageLink("https://x.com/products/oud-1.5ml").label, "/products/oud-1.5ml");
+  assert.equal(pageLink("https://x.com/pages/v2.0").label, "/pages/v2.0");
+});
+
 test("double slashes are tidied and encoded paths are readable", () => {
   assert.equal(pageLink("https://x.com//collections//sale").label, "/collections/sale");
   assert.equal(pageLink("https://x.com/collections/%F0%9F%94%A5-sale").label, "/collections/🔥-sale");
@@ -33,4 +48,8 @@ test("store page addresses", () => {
   assert.equal(storePageUrl(null, "/products/a"), null);
   assert.equal(storePageUrl("https://ajmal.myshopify.com", "products/a"), null);
   assert.equal(storePageUrl("javascript:x", "/a"), null);
+});
+
+test("store links drop a host stuck in the path too", () => {
+  assert.equal(storePageUrl("https://pypyyn-d1.myshopify.com", "/pypyyn-d1.myshopify.com/products/a"), "https://pypyyn-d1.myshopify.com/products/a");
 });
