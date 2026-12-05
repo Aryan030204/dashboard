@@ -120,19 +120,27 @@ const rawArgs = process.argv.slice(2);
 const composeCommand = findComposeCommand(rawArgs);
 const serviceScopedCommands = new Set(["build", "up", "start", "restart", "stop", "rm"]);
 
-const finalArgs = injectComposeFiles(rawArgs, healthMonitorEnabled);
+// Services named after the command (`up -d alerts-service`) limit it to those; otherwise every service is added.
+// Only plain flags are expected after the command, as the deploy uses (-d, --no-deps, --no-cache).
+const commandIndex = composeCommand ? rawArgs.indexOf(composeCommand) : -1;
+const explicitServices = commandIndex === -1 ? [] : rawArgs.slice(commandIndex + 1).filter((arg) => !arg.startsWith("-"));
+const targetServices = explicitServices.length ? explicitServices : buildServiceList(healthMonitorEnabled);
 // BUILD_SEQUENTIAL=1 (the production deploy): one image at a time instead of all in parallel.
 const sequential = composeCommand === "build" && process.env.BUILD_SEQUENTIAL === "1";
-if (composeCommand && serviceScopedCommands.has(composeCommand) && !sequential) {
-  finalArgs.push(...buildServiceList(healthMonitorEnabled));
+const finalArgs = injectComposeFiles(
+  sequential ? rawArgs.filter((arg, index) => !(index > commandIndex && explicitServices.includes(arg))) : rawArgs,
+  healthMonitorEnabled,
+);
+if (composeCommand && serviceScopedCommands.has(composeCommand) && !sequential && !explicitServices.length) {
+  finalArgs.push(...targetServices);
 }
 
 console.log(
-  `[compose-stack] HEALTH_MONITOR=${healthMonitorEnabled ? "true" : "false"}${composeCommand && serviceScopedCommands.has(composeCommand) ? ` | services=${buildServiceList(healthMonitorEnabled).join(",")}` : ""}`,
+  `[compose-stack] HEALTH_MONITOR=${healthMonitorEnabled ? "true" : "false"}${composeCommand && serviceScopedCommands.has(composeCommand) ? ` | services=${targetServices.join(",")}` : ""}`,
 );
 
 if (sequential) {
-  buildSequentially({ services: buildServiceList(healthMonitorEnabled), composeArgs: finalArgs, cwd: ROOT_DIR })
+  buildSequentially({ services: targetServices, composeArgs: finalArgs, cwd: ROOT_DIR })
     .then((status) => process.exit(status))
     .catch((error) => {
       console.error("[compose-stack] sequential build failed", error);
