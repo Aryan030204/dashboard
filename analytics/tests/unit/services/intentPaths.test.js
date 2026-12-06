@@ -9,7 +9,7 @@ jest.mock("../../../shared/utils/logger", () => ({
 
 const { buildIntentFunnelService, createQueryCache, _internal } = require("../../../services/intentFunnelService");
 
-const { buildPaths, pathFromSequence, parseTopProductsCache, clampPathSteps } = _internal;
+const { buildPaths, buildPathTree, pathFromSequence, parseTopProductsCache, clampPathSteps } = _internal;
 
 const SPEC = {
   brandKey: "BBB",
@@ -319,5 +319,106 @@ describe("getPathProducts", () => {
     expect(parseTopProductsCache(many, 10)).toHaveLength(10);
     expect(parseTopProductsCache("{broken", 10)).toEqual([]);
     expect(parseTopProductsCache(null, 10)).toEqual([]);
+  });
+});
+
+describe("buildPathTree", () => {
+  const rows = [
+    { sequence: "page_viewed>product_viewed>product_added_to_cart>checkout_started", sessions: 10 },
+    { sequence: "page_viewed>product_viewed>click", sessions: 6 },
+    { sequence: "page_viewed>product_viewed", sessions: 4 },
+    { sequence: "page_viewed>click>product_viewed", sessions: 5 },
+    { sequence: "page_viewed", sessions: 3 },
+  ];
+  const find = (tree, id) => {
+    const walk = (node) => (node.id === id ? node : node.children.map(walk).find(Boolean));
+    return walk(tree);
+  };
+
+  test("every path so far is its own node, with its own counts", () => {
+    const tree = buildPathTree(rows, { steps: 5 });
+    expect(tree.sessions).toBe(28);
+    const start = find(tree, "page_viewed");
+    expect(start.sessions).toBe(28);
+    expect(find(tree, "page_viewed>product_viewed").sessions).toBe(20);
+    expect(find(tree, "page_viewed>click").sessions).toBe(5);
+    // "Product View" after a click is a different node than "Product View" straight after the start
+    expect(find(tree, "page_viewed>click>product_viewed").sessions).toBe(5);
+    expect(find(tree, "page_viewed>product_viewed>click").sessions).toBe(6);
+    expect(find(tree, "page_viewed").name).toBe("Page View");
+  });
+
+  test("sessions that ended at a node are its exits; the rest is in its children", () => {
+    const tree = buildPathTree(rows, { steps: 5 });
+    const pdp = find(tree, "page_viewed>product_viewed");
+    expect(pdp.exits).toBe(4);
+    expect(pdp.children.map((c) => [c.event, c.sessions])).toEqual([["product_added_to_cart", 10], ["click", 6]]);
+    expect(pdp.sessions).toBe(pdp.exits + pdp.other + pdp.children.reduce((sum, c) => sum + c.sessions, 0));
+    expect(find(tree, "page_viewed").exits).toBe(3);
+  });
+
+  test("a session that reaches the last step is not an exit", () => {
+    const tree = buildPathTree(rows, { steps: 2 });
+    const pdp = find(tree, "page_viewed>product_viewed");
+    expect(pdp.sessions).toBe(20);
+    expect(pdp.exits).toBe(0); // all 20 reached step 2
+    expect(pdp.children).toEqual([]);
+    expect(pdp.other).toBe(0);
+  });
+
+  test("branches cut for size are counted in the parent's other, totals still add up", () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ sequence: `page_viewed>e${i}`, sessions: 12 - i }));
+    const tree = buildPathTree(many, { steps: 3, maxChildren: 5 });
+    const start = find(tree, "page_viewed");
+    expect(start.children).toHaveLength(5);
+    const kept = start.children.reduce((sum, c) => sum + c.sessions, 0);
+    expect(start.other).toBe(start.sessions - kept);
+    expect(start.other).toBe(7 + 6 + 5 + 4 + 3 + 2 + 1);
+  });
+
+  test("a total node budget keeps the biggest nodes", () => {
+    const tree = buildPathTree(rows, { steps: 5, maxNodes: 3 });
+    const ids = [];
+    const walk = (node) => { ids.push(node.id); node.children.forEach(walk); };
+    walk(tree);
+    expect(ids.filter(Boolean)).toEqual(["page_viewed", "page_viewed>product_viewed", "page_viewed>product_viewed>product_added_to_cart"]);
+    const pdp = find(tree, "page_viewed>product_viewed");
+    expect(pdp.sessions).toBe(pdp.exits + pdp.other + pdp.children.reduce((sum, c) => sum + c.sessions, 0));
+  });
+
+  test("on random data every node adds up and the first level matches the merged step-1 total", () => {
+    let seed = 7;
+    const rand = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
+    const events = ["page_viewed", "product_viewed", "click", "product_added_to_cart", "checkout_started"];
+    const random = Array.from({ length: 300 }, () => {
+      const length = 1 + Math.floor(rand() * 9);
+      const sequence = ["page_viewed", ...Array.from({ length: length - 1 }, () => events[Math.floor(rand() * events.length)])];
+      return { sequence: sequence.join(">"), sessions: 1 + Math.floor(rand() * 20) };
+    });
+    const steps = 6;
+    const tree = buildPathTree(random, { steps, maxChildren: 4, maxNodes: 60 });
+    const total = random.reduce((sum, row) => sum + row.sessions, 0);
+    expect(tree.sessions).toBe(total);
+    expect(tree.children.reduce((sum, c) => sum + c.sessions, 0)).toBe(total);
+    let count = 0;
+    const walk = (node, depth) => {
+      count += 1;
+      expect(node.children.length).toBeLessThanOrEqual(4);
+      if (depth < steps) {
+        expect(node.sessions).toBe(node.exits + node.other + node.children.reduce((sum, c) => sum + c.sessions, 0));
+      } else {
+        expect(node.children).toEqual([]);
+      }
+      node.children.forEach((child) => walk(child, depth + 1));
+    };
+    tree.children.forEach((child) => walk(child, 1));
+    expect(count).toBeLessThanOrEqual(60);
+    // the old merged view agrees on how many sessions are at step 1
+    expect(stepNodes(buildPaths(random, { steps }), 0).reduce((sum, n) => sum + n.value, 0)).toBe(total);
+  });
+
+  test("no sessions gives an empty tree", () => {
+    expect(buildPathTree([], { steps: 5 })).toMatchObject({ sessions: 0, children: [] });
+    expect(buildPathTree([{ sequence: "", sessions: 5 }, { sequence: "page_viewed", sessions: 0 }], { steps: 5 }).sessions).toBe(0);
   });
 });

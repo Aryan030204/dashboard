@@ -204,7 +204,7 @@ describe("intentFunnelService", () => {
     expect(out.kpis.find((k) => k.id === "pageViews").label).toBe("Page Views");
   });
 
-  test("date filtering uses an exclusive end and an equal-length previous period", async () => {
+  test("date filtering uses an exclusive end and reads only the selected dates", async () => {
     const conn = makeConn();
     const out = await newService().getIntentFunnel({ ...SPEC, conn });
 
@@ -212,13 +212,13 @@ describe("intentFunnelService", () => {
       ([sql]) => sql.includes("per_actor"),
     );
     const params = totalsCall[1].replacements;
-    // last two params are the WHERE bounds: previous start, exclusive end
-    expect(params.slice(-2)).toEqual(["2026-10-07", "2026-10-13"]);
+    // last two params are the WHERE bounds: the start itself (no previous period), exclusive end
+    expect(params.slice(-2)).toEqual(["2026-10-10", "2026-10-13"]);
     // every other param is the start of the current period
     expect(new Set(params.slice(0, -2))).toEqual(new Set(["2026-10-10"]));
     expect(totalsCall[0]).toMatch(/session_start < \?/);
     expect(out.meta.range).toEqual({ start: "2026-10-10", end: "2026-10-12" });
-    expect(out.meta.previousRange).toEqual({ start: "2026-10-07", end: "2026-10-09" });
+    expect(out.meta.previousRange).toBeNull();
 
     const trendCall = conn.query.mock.calls.find(([sql]) => sql.includes("intent_daily_summary"));
     expect(trendCall[1].replacements).toEqual(["2026-10-10", "2026-10-12"]);

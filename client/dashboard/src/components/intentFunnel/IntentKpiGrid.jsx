@@ -33,13 +33,8 @@ const KPI_ICONS = {
 };
 
 function DeltaLine({ delta }) {
-  if (delta == null || !Number.isFinite(delta)) {
-    return (
-      <Typography variant="caption" color="text.secondary">
-        No previous data
-      </Typography>
-    );
-  }
+  // no previous period is read any more: nothing to compare with
+  if (delta == null || !Number.isFinite(delta)) return null;
   const positive = delta >= 0;
   const Icon = positive ? ArrowUpRight : ArrowDownRight;
   return (

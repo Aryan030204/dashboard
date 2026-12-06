@@ -4,7 +4,6 @@ const { runLimited } = require("../shared/utils/brandLimiter");
 const { defaultSharedStore } = require("../shared/utils/sharedQueryCache");
 const {
   DEFAULT_TIMEZONE,
-  daysInclusive,
   normalizeTimezone,
   shiftDays,
 } = require("../shared/utils/date");
@@ -57,6 +56,10 @@ const PATH_BRANCHES_PER_STEP = 5;
 const PATH_TOP_MIN = 3;
 const PATH_TOP_MAX = 8;
 const PATH_ROW_LIMIT = 500;
+// The path tree (GA4-style exploration) sent with the paths: at most this many branches under a step, and this
+// many steps in all, the biggest first; what is cut is counted in the parent's "other".
+const PATH_TREE_MAX_CHILDREN = 8;
+const PATH_TREE_MAX_NODES = 600;
 // Live paths (a product or an intent level is chosen) read sessions instead of the daily rollup, so
 // they are bounded: at most this many PDP events / sessions are read per request.
 const PATH_LIVE_EVENT_CAP = 50000;
@@ -70,7 +73,7 @@ const PRODUCT_RESULT_LIMIT = 10;
 const PRODUCT_SCAN_LIMIT = 500;
 const CHECKOUT_PRODUCT_SCAN_LIMIT = 5000;
 const PRODUCT_QUERY_TIMEOUT_MS = 20000;
-// The two session queries scan intent_sessions for the current and the previous period.
+// The session queries scan intent_sessions from prevStart; the page passes prevStart = start (no previous period).
 const CORE_QUERY_TIMEOUT_MS = 30000;
 const MAX_RANGE_DAYS = 366;
 
@@ -981,6 +984,75 @@ function buildPaths(rows, { topN = PATH_BRANCHES_PER_STEP, steps: stepCount = PA
   };
 }
 
+// The same recorded sequences as a tree: every distinct path so far is its own node (unlike buildPaths, which merges
+// everything at a step), so "what happens after Page View > Click" has its own counts. For a node above the last
+// step, sessions = exits + the sessions of its children + other: "exits" ended right there, "other" went on to
+// branches cut for size. Sessions reaching the last step simply stop being followed.
+function buildPathTree(rows, { steps: stepCount = PATH_STEPS_DEFAULT, maxChildren = PATH_TREE_MAX_CHILDREN, maxNodes = PATH_TREE_MAX_NODES } = {}) {
+  const root = { id: "", event: null, depth: 0, sessions: 0, exits: 0, children: new Map() };
+  (rows || []).forEach((row) => {
+    const sessions = num(row.sessions);
+    if (sessions <= 0) return;
+    const events = String(row.sequence || "")
+      .split(">")
+      .map((event) => event.trim())
+      .filter(Boolean)
+      .slice(0, stepCount);
+    if (events.length === 0) return;
+    root.sessions += sessions;
+    let node = root;
+    events.forEach((event, index) => {
+      if (!node.children.has(event)) {
+        const id = node.id ? `${node.id}>${event}` : event;
+        node.children.set(event, { id, event, depth: index + 1, sessions: 0, exits: 0, children: new Map() });
+      }
+      node = node.children.get(event);
+      node.sessions += sessions;
+    });
+    if (events.length < stepCount) node.exits += sessions;
+  });
+
+  // Keep the biggest nodes first. A child never has more sessions than its parent, and ties go to the shallower
+  // node, so a parent is always decided before its children.
+  const all = [];
+  const collect = (node, parent) => {
+    node.children.forEach((child) => {
+      all.push({ node: child, parent });
+      collect(child, child);
+    });
+  };
+  collect(root, root);
+  all.sort((a, b) => b.node.sessions - a.node.sessions || a.node.depth - b.node.depth || (a.node.id < b.node.id ? -1 : 1));
+  const kept = new Set([root]);
+  const keptChildren = new Map();
+  let keptCount = 0;
+  all.forEach(({ node, parent }) => {
+    if (!kept.has(parent) || keptCount >= maxNodes) return;
+    const taken = keptChildren.get(parent) || [];
+    if (taken.length >= maxChildren) return;
+    taken.push(node);
+    keptChildren.set(parent, taken);
+    kept.add(node);
+    keptCount += 1;
+  });
+
+  const shape = (node) => {
+    const children = (keptChildren.get(node) || []).sort((a, b) => b.sessions - a.sessions || (a.id < b.id ? -1 : 1));
+    const followed = node.depth < stepCount;
+    const inChildren = children.reduce((sum, child) => sum + child.sessions, 0);
+    return {
+      id: node.id,
+      event: node.event,
+      name: node.event ? EVENT_LABELS[node.event] || node.event : "",
+      sessions: node.sessions,
+      exits: node.exits,
+      other: followed ? Math.max(0, node.sessions - node.exits - inChildren) : 0,
+      children: children.map(shape),
+    };
+  };
+  return { steps: stepCount, ...shape(root) };
+}
+
 // ---- Live paths (product / intent filtered) -----------------------------------------------------------------
 // intent_sessions.event_sequence is { "<step>": { "<event_name>": "<event_id>" } }. Events come back in step
 // order, with the id of each one, so a journey can start at one specific event (a product's PDP view).
@@ -1131,7 +1203,7 @@ function parseTopProductsCache(raw, limit) {
 }
 
 function emptyPaths() {
-  return { nodes: [], links: [], steps: [], coverage: null };
+  return { nodes: [], links: [], steps: [], tree: null, coverage: null };
 }
 
 // Share of the sessions starting with the chosen event that the bounded path
@@ -1721,11 +1793,12 @@ function buildIntentFunnelService({ cache = createQueryCache() } = {}) {
     const pathSteps = clampPathSteps(spec.pathSteps);
     const intent = INTENT_FILTERS.includes(spec.intent) ? spec.intent : "all";
 
-    const length = daysInclusive(start, end);
     const endExclusive = shiftDays(end, 1);
-    const prevStart = shiftDays(start, -length);
+    // Only the selected dates are read. The queries still take a previous period, so prevStart = start leaves it
+    // empty: every prev_* figure is 0, the change figures come out null and the page shows no comparison.
+    const prevStart = start;
     const range = { start, end };
-    const previousRange = { start: prevStart, end: shiftDays(start, -1) };
+    const previousRange = null;
 
     const meta = {
       timezone,
@@ -1949,6 +2022,7 @@ function buildIntentFunnelService({ cache = createQueryCache() } = {}) {
       paths: pathsRes.ok
         ? {
             ...buildPaths(pathsRes.rows, { topN, steps: pathSteps }),
+            tree: buildPathTree(pathsRes.rows, { steps: pathSteps }),
             coverage: buildPathCoverage(pathsRes.rows, pathsTotalRes.rows?.[0]),
           }
         : emptyPaths(),
@@ -2169,6 +2243,7 @@ function buildIntentFunnelService({ cache = createQueryCache() } = {}) {
         meta,
         paths: {
           ...buildPaths(pathsRes.rows, { topN: PATH_BRANCHES_PER_STEP, steps }),
+          tree: buildPathTree(pathsRes.rows, { steps }),
           coverage: buildPathCoverage(pathsRes.rows, totalRes.rows?.[0]),
         },
       };
@@ -2244,6 +2319,7 @@ function buildIntentFunnelService({ cache = createQueryCache() } = {}) {
         meta: { available: true, live: true, capped: out.capped, scannedSessions: out.scanned },
         paths: {
           ...buildPaths(out.rows, { topN: PATH_BRANCHES_PER_STEP, steps }),
+          tree: buildPathTree(out.rows, { steps }),
           // a capped scan has no known total, so there is no coverage percentage to show
           coverage: out.capped
             ? { sessions: out.used, totalSessions: null, pct: null }
@@ -2350,6 +2426,7 @@ module.exports = {
     combinedScanEnabled,
     rangeCacheTtl,
     buildPaths,
+    buildPathTree,
     parseEventSequence,
     pathFromSequence,
     buildPathLevelFilter,

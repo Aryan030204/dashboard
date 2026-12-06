@@ -1,7 +1,7 @@
 import { PageHeader } from "./datum/index.js";
 import { useEffect, useMemo, useState } from "react";
 import dayjs from "dayjs";
-import { Box, Button, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
+import { Box, Button, Typography } from "@mui/material";
 import { EmptyStateCard, SectionFallback } from "../routes/shared/RouteUi.jsx";
 import { getIntentFunnel, getIntentFunnelPathProducts, getIntentFunnelPaths } from "../lib/api.js";
 import { PATH_STEPS_DEFAULT } from "./intentFunnel/intentFunnelUtils.js";
@@ -10,7 +10,7 @@ import IntentDistributionDonut from "./intentFunnel/IntentDistributionDonut.jsx"
 import IntentSourceOverlap from "./intentFunnel/IntentSourceOverlap.jsx";
 import IntentConversionRates from "./intentFunnel/IntentConversionRates.jsx";
 import TopProductsByIntent from "./intentFunnel/TopProductsByIntent.jsx";
-import PathExplorationSankey from "./intentFunnel/PathExplorationSankey.jsx";
+import PathExplorationTree from "./intentFunnel/PathExplorationTree.jsx";
 import IntentReport from "./intentFunnel/IntentReport.jsx";
 import HeatmapSection from "./intentFunnel/heatmap/HeatmapSection.jsx";
 
@@ -22,7 +22,7 @@ const rowSx = (columns) => ({
 });
 
 export default function IntentFunnelPanel({ brandKey, start, end }) {
-  // Funnel Exploration: the starting event, the path length (steps), an intent level and a product. With a
+  // Path Exploration: the starting event, the path length (steps), an intent level and a product. With a
   // product or an intent level chosen the paths are read live (own request); otherwise they come with the page.
   const [pathStart, setPathStart] = useState("page_viewed");
   const [pathSteps, setPathSteps] = useState(PATH_STEPS_DEFAULT);
@@ -30,10 +30,6 @@ export default function IntentFunnelPanel({ brandKey, start, end }) {
   const [pathProduct, setPathProduct] = useState("");
   const [pathProducts, setPathProducts] = useState([]);
   const [livePaths, setLivePaths] = useState({ status: "idle", paths: null });
-  // "behavior": rule-based over every session, each visitor at their best level (the same idea as Microsoft
-  // Clarity's user intent). "score": percentile buckets of the intent score. Both come in the same response;
-  // until the user picks one, behaviour is shown whenever the server sent it.
-  const [intentBasis, setIntentBasis] = useState(null);
   // What the behaviour donut counts: visitors, or sessions (Clarity counts sessions).
   const [donutMetric, setDonutMetric] = useState("users");
 
@@ -60,7 +56,7 @@ export default function IntentFunnelPanel({ brandKey, start, end }) {
         brand_key: brandKey,
         start: startKey,
         end: endKey,
-        // the Funnel Exploration loads its own data, so changing its controls does not re-run this request
+        // the Path Exploration loads its own data, so changing its controls does not re-run this request
         skipPaths: true,
       },
       { signal: controller.signal },
@@ -76,9 +72,10 @@ export default function IntentFunnelPanel({ brandKey, start, end }) {
     return () => controller.abort();
   }, [brandKey, startKey, endKey, reloadKey]);
 
+  // Intent is rule-based over every session, each visitor at their best level (the same idea as Microsoft Clarity's
+  // user intent). Only an older backend that sends no behaviour data falls back to the percentile score.
   const behavior = data?.behavior || null;
-  const basis = intentBasis || (behavior ? "behavior" : "score");
-  const useBehavior = basis === "behavior" && behavior != null;
+  const useBehavior = behavior != null;
   // The high / medium / low cards switch with the basis; the other cards are the same either way.
   const kpis = useMemo(() => {
     const base = data?.kpis || [];
@@ -92,7 +89,7 @@ export default function IntentFunnelPanel({ brandKey, start, end }) {
   const pathBasisKey = pathIntent === "all" ? "" : pathBasis;
   const hasData = data != null;
 
-  // The store's top products (Redis cache) for the Funnel Exploration product filter.
+  // The store's top products (Redis cache) for the Path Exploration product filter.
   useEffect(() => {
     setPathProduct("");
   }, [brandKey]);
@@ -109,7 +106,7 @@ export default function IntentFunnelPanel({ brandKey, start, end }) {
     return () => controller.abort();
   }, [brandKey, startKey, endKey]);
 
-  // The Funnel Exploration's own data (the daily rollup, or a live read for a product / intent level). The
+  // The Path Exploration's own data (the daily rollup, or a live read for a product / intent level). The
   // previous paths stay on screen (dimmed) while the next ones load, so changing a control does not blank the card.
   useEffect(() => {
     if (!brandKey || !startKey || !endKey) return undefined;
@@ -171,42 +168,8 @@ export default function IntentFunnelPanel({ brandKey, start, end }) {
           transition: "opacity 0.2s ease",
         }}
       >
-        {behavior ? (
-          <Box
-            sx={{
-              display: "flex",
-              flexDirection: { xs: "column", sm: "row" },
-              alignItems: { xs: "stretch", sm: "center" },
-              gap: { xs: 0.75, sm: 1 },
-            }}
-          >
-            <Typography variant="body2" color="text.secondary">
-              Intent based on
-            </Typography>
-            <ToggleButtonGroup
-              size="small"
-              exclusive
-              value={basis}
-              onChange={(_, next) => next && setIntentBasis(next)}
-              aria-label="Intent basis"
-              sx={{
-                width: { xs: "100%", sm: "auto" },
-                "& .MuiToggleButton-root": {
-                  flex: { xs: 1, sm: "none" },
-                  textTransform: "none",
-                  fontSize: { xs: 12, sm: 13 },
-                  lineHeight: 1.25,
-                  px: { xs: 1, sm: 1.5 },
-                },
-              }}
-            >
-              <ToggleButton value="behavior">Behaviour (like Clarity)</ToggleButton>
-              <ToggleButton value="score">Score (percentile)</ToggleButton>
-            </ToggleButtonGroup>
-          </Box>
-        ) : null}
         {useBehavior ? (
-          <Typography variant="caption" color="text.secondary" sx={{ mt: -1 }}>
+          <Typography variant="caption" color="text.secondary">
             Counts every session. A session still in progress is counted at its current level and moves up if the
             visitor does more within 30 minutes. Each visitor is counted once, at their best level.
           </Typography>
@@ -244,8 +207,8 @@ export default function IntentFunnelPanel({ brandKey, start, end }) {
           />
         </Box>
 
-        {/* 3. Funnel Exploration, full width */}
-        <PathExplorationSankey
+        {/* 3. Path Exploration, full width */}
+        <PathExplorationTree
           paths={livePaths.paths}
           status={livePaths.status === "idle" ? "loading" : livePaths.status}
           pathStart={pathStart}
