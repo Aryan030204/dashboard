@@ -263,9 +263,9 @@ const ModeOfPayment = React.memo(function ModeOfPayment({
                                                     </span>
                                                 </td>
                                                 <td className="is-r"><b style={{ fontWeight: 600 }}>{q.formattedValue}</b><ChangeBadge value={q.change} /></td>
-                                                <td className="is-r is-m">{qp === null ? '' : `${qp.toFixed(1)}%`}</td>
+                                                <td className="is-r is-m">{qp === null ? '' : `${qp.toFixed(1)}%`}<ChangeBadge value={q.shareChange} /></td>
                                                 <td className="is-r"><b style={{ fontWeight: 600 }}>{v ? v.formattedValue : ''}</b>{v ? <ChangeBadge value={v.change} /> : null}</td>
-                                                <td className="is-r is-m">{vp === null ? '' : `${vp.toFixed(1)}%`}</td>
+                                                <td className="is-r is-m">{vp === null ? '' : `${vp.toFixed(1)}%`}{v ? <ChangeBadge value={v.shareChange} /> : null}</td>
                                             </tr>
                                         );
                                     })}

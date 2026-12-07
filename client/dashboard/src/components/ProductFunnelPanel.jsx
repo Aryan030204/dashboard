@@ -74,8 +74,14 @@ export default function ProductFunnelPanel({ data, height = 250 }) {
                     <span>of sessions</span>
                   </div>
                   {prev !== null ? (
-                    <div className="dz-md">
+                    <div className="dz-md" style={{ flexWrap: "wrap", gap: 6 }}>
                       <span className="dz-tag">{formatShare(prev > 0 ? (value / prev) * 100 : 0)} from previous</span>
+                      {/* the share of the previous step that did not get here; none when this step is the larger one */}
+                      {prev > 0 && value <= prev ? (
+                        <span className="dz-tag" style={{ color: "var(--dz-bad)", background: "var(--dz-bad-bg)" }}>
+                          {formatShare(100 - (value / prev) * 100)} drop
+                        </span>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>

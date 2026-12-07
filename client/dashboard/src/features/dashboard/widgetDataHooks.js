@@ -897,6 +897,8 @@ export function useDashboardModeOfPaymentData({
               delta: Math.round(delta),
               // orders (or sales) of this payment type vs the previous window, same hour cut-off; null = nothing to compare
               change: comparePrev ? percentChange(compareCurrVal, prevVal) : null,
+              // how much the share itself moved, relative to the previous share (same two windows)
+              shareChange: comparePrev ? percentChange(compareCurrPct, prevPct) : null,
               color,
               formattedValue: isValue
                 ? formatConvertedAmount(displayValue, {

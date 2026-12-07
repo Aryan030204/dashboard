@@ -64,12 +64,10 @@ const SERIES = [
 ];
 const nfInt = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
 
-// The note under "Out of stock now": how the number adds up from the range (out at its start, plus went out, minus
-// came back). Only when the range ends today; for an earlier range "now" and the end of the range are not the same day.
-function outNowHint(summary, range, fallback) {
-  const atStart = summary?.out_at_range_start;
-  if (atStart === undefined || atStart === null || range.end !== dayjs().format("YYYY-MM-DD")) return fallback;
-  return `${nfInt.format(atStart)} at start · +${nfInt.format(summary.stock_outs_in_range)} −${nfInt.format(summary.restocks_in_range)}`;
+// "Dec 1 – Dec 7" (one date for a single day): which days the range cards count.
+function rangeText({ start, end }) {
+  const short = (date) => dayjs(date).format("MMM D");
+  return start === end ? short(start) : `${short(start)} – ${short(end)}`;
 }
 
 // One cell of the summary strip: small label, the figure, and a one-line note. `title`: text shown on hover.
@@ -552,19 +550,19 @@ function InventoryOosTrend({ brandKey, range, onRangeChange, selectedProduct = n
               }}
             >
               <Stat
-                label="Out of stock now"
+                label="Out of stock (current)"
                 value={summary ? nfInt.format(summary.currently_out_of_stock) : "-"}
-                hint={outNowHint(summary, range, variantId ? "this variant" : productId ? "variants of this product" : "variants")}
+                hint={`${variantId ? "this variant" : productId ? "variants of this product" : "variants"}, right now`}
               />
               <Stat
-                label="Went out of stock"
+                label="Went out of stock (date range)"
                 value={summary ? nfInt.format(summary.stock_outs_in_range) : "-"}
-                hint={variantId ? "times, this variant" : productId ? "times, this product" : "in range"}
+                hint={`${rangeText(range)}${variantId ? " · times, this variant" : productId ? " · times, this product" : ""}`}
               />
               <Stat
-                label="Back in stock"
+                label="Back in stock (date range)"
                 value={summary ? nfInt.format(summary.restocks_in_range) : "-"}
-                hint={summary && summary.units_restocked ? `${nfInt.format(summary.units_restocked)} units` : "in range"}
+                hint={`${rangeText(range)}${summary && summary.units_restocked ? ` · ${nfInt.format(summary.units_restocked)} units` : ""}`}
               />
               <Stat
                 label="Average time out"

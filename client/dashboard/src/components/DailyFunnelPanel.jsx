@@ -10,6 +10,7 @@ import {
   Button,
   Card,
   CardContent,
+  Checkbox,
   CircularProgress,
   Collapse,
   FormControl,
@@ -49,6 +50,9 @@ import TrendingDownIcon from "@mui/icons-material/TrendingDown";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
 import { DatePicker } from "@shopify/polaris";
 import { getDailyFunnel } from "../lib/api.js";
+import { getTokens } from "../design/tokens.js";
+import UtmSourceTrend from "./UtmSourceTrend.jsx";
+import { MAX_SERIES, effectiveSelection, toggleSelection, slotColor } from "../lib/utmTrend.js";
 import { useInrCurrency } from "../lib/currency.js";
 import { validateFilter } from "../lib/filterValidation.js";
 import {
@@ -892,6 +896,8 @@ export default function DailyFunnelPanel({
   const [rows, setRows] = useState([]);
   const today = dayjs().format("YYYY-MM-DD");
   const [view, setView] = useState("daily"); // "daily" | "weekly" | "monthly"
+  const theme = useTheme();
+  const seriesTokens = theme.palette.datumTokens || getTokens(theme.palette.mode);
   const [weeklyBasis, setWeeklyBasis] = useState("daily"); // the weekly view follows the date range or the month range
   const isMonthly = view === "monthly";
   const isWeekly = view === "weekly";
@@ -1349,6 +1355,21 @@ export default function DailyFunnelPanel({
   const filteredUtmRows = useMemo(
     () => applyNumericFilters(utmTableRows, utmFilters),
     [utmFilters, utmTableRows],
+  );
+
+  // Rows plotted in the trend graph under the table: the first listed one until others are ticked.
+  const [trendPicked, setTrendPicked] = useState(null);
+  useEffect(() => {
+    setTrendPicked(null);
+  }, [brandKey, utmSourceFilter]);
+  const trendSelection = useMemo(
+    () =>
+      effectiveSelection(
+        trendPicked,
+        utmTableRows.map((row) => row.utm_source),
+        filteredUtmRows[0]?.utm_source,
+      ),
+    [filteredUtmRows, trendPicked, utmTableRows],
   );
 
   const pagedDailyRows = useMemo(() => {
@@ -2353,7 +2374,23 @@ export default function DailyFunnelPanel({
                             maxWidth: 220,
                           }}
                         >
-                          <Box sx={{ width: "100%" }}>
+                          <Box sx={{ width: "100%", display: "flex", alignItems: "center", gap: 0.5, minWidth: 0 }}>
+                            {(() => {
+                              const picked = trendSelection.find((item) => item.name === row.utm_source);
+                              return (
+                                <Checkbox
+                                  size="small"
+                                  checked={Boolean(picked)}
+                                  disabled={!picked && trendSelection.length >= MAX_SERIES}
+                                  onChange={() => setTrendPicked(toggleSelection(trendSelection, row.utm_source))}
+                                  inputProps={{ "aria-label": `Show ${row.utm_source} in the trend` }}
+                                  sx={{
+                                    p: 0.25,
+                                    ...(picked ? { "&.Mui-checked": { color: slotColor(seriesTokens, picked.slot) } } : {}),
+                                  }}
+                                />
+                              );
+                            })()}
                             <Tooltip title={row.utm_source} arrow>
                               <span
                                 style={{
@@ -2361,7 +2398,8 @@ export default function DailyFunnelPanel({
                                   overflow: "hidden",
                                   textOverflow: "ellipsis",
                                   display: "block",
-                                  width: "100%",
+                                  minWidth: 0,
+                                  flex: 1,
                                 }}
                               >
                                 {row.utm_source}
@@ -2451,6 +2489,18 @@ export default function DailyFunnelPanel({
           )}
         </CardContent>
       </Card>
+      {/* stays mounted while the table reloads, so the chosen metric and view are kept */}
+      {utmLoading || trendSelection.length > 0 ? (
+        <UtmSourceTrend
+          brandKey={brandKey}
+          selection={utmLoading ? [] : trendSelection}
+          campaignOf={utmSourceFilter || ""}
+          start={utmDate}
+          end={utmEndDate || utmDate}
+          compareStart={compareUtmDate}
+          compareEnd={compareUtmEndDate || compareUtmDate}
+        />
+      ) : null}
         </>
       ) : null}
     </Stack>
