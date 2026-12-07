@@ -19,6 +19,7 @@ const SERVICE_PATHS = [
   ["api-gateway/", ["auth-service"]],
   ["tenant-router/", ["tenant-router"]],
   ["alerts-service/", ["alerts-service"]],
+  ["events-service/", ["events-service"]],
   ["merchant-requests-service/", ["merchant-requests-service"]],
   ["daily-insights-service/", ["daily-insights-service"]],
   ["weekly-reports-service/", ["weekly-reports-service", "weekly-reports-worker"]],

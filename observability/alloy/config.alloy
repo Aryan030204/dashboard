@@ -14,6 +14,7 @@ prometheus.scrape "app_services" {
     { "__address__" = "auth-service:3001",      "job" = "auth-service",      "service" = "api-gateway-auth" },
     { "__address__" = "analytics-service:3006", "job" = "analytics-service", "service" = "analytics-service" },
     { "__address__" = "alerts-service:5005",    "job" = "alerts-service",    "service" = "alerts-service" },
+    { "__address__" = "events-service:5006",    "job" = "events-service",    "service" = "events-service" },
     { "__address__" = "tenant-router:3004",     "job" = "tenant-router",     "service" = "tenant-router" },
     { "__address__" = "sessions-service:4010",  "job" = "sessions-service",  "service" = "sessions-service" },
   ]

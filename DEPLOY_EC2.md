@@ -33,6 +33,7 @@ Update `.env` and service-specific env files:
 - `api-gateway/.env`
 - `tenant-router/.env`
 - `alerts-service/.env`
+- `events-service/.env` (optional: it also reads `alerts-service/.env`; see `events-service/.env.example`)
 - `analytics/.env`
 
 ## 4) Start services

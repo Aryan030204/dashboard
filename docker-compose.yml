@@ -22,6 +22,8 @@ services:
         condition: service_healthy
       alerts-service:
         condition: service_healthy
+      events-service:
+        condition: service_healthy
       analytics-service:
         condition: service_healthy
       daily-insights-service:
@@ -101,6 +103,34 @@ services:
       - pipeline-net
     healthcheck:
       test: ["CMD-SHELL", "node -e \"const http = require('http'); const req = http.get('http://127.0.0.1:5005/health', res => { if (res.statusCode === 200) process.exit(0); else process.exit(1); }); req.on('error', () => process.exit(1)); req.end();\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  # Event ingestion and caching (pixel events -> Kafka, legacy /track events -> Mongo, inventory events and the
+  # inventory cache -> Redis), split out of alerts-service so event traffic cannot slow the alert features.
+  # It also reads alerts-service/.env, where these settings lived before the split; values in its own .env win.
+  events-service:
+    container_name: events-service-main
+    build:
+      context: ./events-service
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+      - ./alerts-service/.env
+      - path: ./events-service/.env
+        required: false
+    environment:
+      PORT: 5006
+      NODE_ENV: production
+      SERVICE_NAME: events-service
+    restart: unless-stopped
+    networks:
+      - saas-net
+      - pipeline-net
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"const http = require('http'); const req = http.get('http://127.0.0.1:5006/health', res => { if (res.statusCode === 200) process.exit(0); else process.exit(1); }); req.on('error', () => process.exit(1)); req.end();\""]
       interval: 10s
       timeout: 5s
       retries: 5

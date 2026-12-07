@@ -5,7 +5,7 @@
     {
       "uid": "prod-service-down-critical",
       "title": "ServiceDownCritical",
-      "expr": "up{job=~\"auth-service|analytics-service|alerts-service|tenant-router|sessions-service|api-gateway\"} == bool 0",
+      "expr": "up{job=~\"auth-service|analytics-service|alerts-service|events-service|tenant-router|sessions-service|api-gateway\"} == bool 0",
       "for": "2m",
       "severity": "critical",
       "summary": "Core service scrape is down: {{ $labels.job }}"

@@ -15,6 +15,7 @@ const BASE_SERVICES = [
   "auth-service",
   "tenant-router",
   "alerts-service",
+  "events-service",
   "merchant-requests-service",
   "daily-insights-service",
   "weekly-reports-service",

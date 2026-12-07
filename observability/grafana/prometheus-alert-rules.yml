@@ -3,7 +3,7 @@ groups:
     interval: 30s
     rules:
       - alert: ServiceDownCritical
-        expr: up{job=~"auth-service|analytics-service|alerts-service|tenant-router|sessions-service|api-gateway"} == 0
+        expr: up{job=~"auth-service|analytics-service|alerts-service|events-service|tenant-router|sessions-service|api-gateway"} == 0
         for: 2m
         labels:
           severity: critical
