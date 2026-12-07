@@ -60,15 +60,20 @@ async function computeReturnCounts({ start, end, conn, filters, cutoffTime = nul
       SUM(CASE WHEN event_type = 'CANCEL (RTO)' THEN 1 ELSE 0 END) AS rto_orders
     FROM returns_fact
   `;
+  if (cutoffTime) {
+    // The orders placed before the cut-off are collected once, from the date range. DISTINCT because shopify_orders
+    // has a row per line item. A per-return EXISTS lookup here took over two minutes on a large store.
+    const orderParts = ["created_time < ?"];
+    params.push(cutoffTime);
+    if (start) { orderParts.push("created_date >= ?"); params.push(start); }
+    if (end)   { orderParts.push("created_date <= ?"); params.push(end); }
+    sql += `
+    JOIN (SELECT DISTINCT order_id FROM shopify_orders WHERE ${orderParts.join(" AND ")}) so
+      ON so.order_id = returns_fact.order_id
+  `;
+  }
   if (start) { parts.push("order_created_date >= ?"); params.push(start); }
   if (end)   { parts.push("order_created_date <= ?"); params.push(end); }
-  if (cutoffTime) {
-    // EXISTS, not a join: shopify_orders has a row per line item and a join would count a return several times
-    parts.push(
-      "EXISTS (SELECT 1 FROM shopify_orders so WHERE so.order_id = returns_fact.order_id AND so.created_time < ?)",
-    );
-    params.push(cutoffTime);
-  }
   sql += parts.length ? ` WHERE ${parts.join(" AND ")}` : "";
   const rows = await conn.query(sql, { type: QueryTypes.SELECT, replacements: params });
   return {
