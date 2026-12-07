@@ -331,6 +331,11 @@ export default function KPIStat({
                     {Math.abs(delta.value).toFixed(1)}%
                   </Typography>
                 </>
+              ) : !unavailable && delta && compareValue != null ? (
+                // nothing fair to compare with: no previous value, or a whole day against a running one
+                <Typography variant="caption" color="text.secondary">
+                  {delta.direction === "full_day" ? "vs full day" : "—"}
+                </Typography>
               ) : (
                 // Reserve space to keep all cards equal height
                 <Box sx={{ visibility: "hidden" }}>

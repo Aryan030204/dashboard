@@ -1,6 +1,5 @@
 const { QueryTypes } = require("sequelize");
 const {
-  computePercentDelta,
   computeReturnCounts,
   computeReturnCountsPair,
   appendProductFilter,
@@ -23,7 +22,6 @@ const {
   resolveCompareRange,
   buildLiveCutoffContext,
   buildCompletedHourCutoffContext,
-  buildRowTwoComparisonCutoffs,
   ciEventsSqlExpr,
 } = require("./metricsFoundation");
 const {
@@ -129,67 +127,6 @@ function buildNormalizedUtmCampaignSql(column = "utm_campaign") {
       ELSE TRIM(${column})
     END
   `;
-}
-
-async function queryCurrentRowTwoSessionTotals(
-  conn,
-  start,
-  end,
-  filters = {},
-  cutoffHour = 23,
-) {
-  if (getUtmAggregateSource(filters, "hourly")) {
-    const totals = await queryUtmAggregateTotals(conn, start, end, filters, {
-      granularity: "hourly",
-      cutoffHour,
-    });
-    return {
-      total_sessions: totals.total_sessions,
-      total_atc_sessions: totals.total_atc_sessions,
-    };
-  }
-  if (filters.device_type) {
-    return queryDeviceHourlyTotals(conn, start, end, filters, cutoffHour);
-  }
-  if (hasCityFilter(filters)) {
-    return queryCitySessionTotals(conn, start, end, filters, cutoffHour);
-  }
-  if (filters.product_id || hasSnapshotFilters(filters)) {
-    return queryHourlyProductSessionTotals(conn, start, end, cutoffHour, filters);
-  }
-  if (!hasAnyFilters(filters)) {
-    return queryHourlySessionTotals(conn, start, end, cutoffHour);
-  }
-  return queryHourlySessionTotals(conn, start, end, cutoffHour);
-}
-
-async function queryPreviousRowTwoSessionTotals(
-  conn,
-  start,
-  end,
-  filters = {},
-  cutoffHour = 23,
-) {
-  if (getUtmAggregateSource(filters, "hourly")) {
-    const totals = await queryUtmAggregateTotals(conn, start, end, filters, {
-      granularity: "hourly",
-      cutoffHour,
-    });
-    return {
-      total_sessions: totals.total_sessions,
-      total_atc_sessions: totals.total_atc_sessions,
-    };
-  }
-  if (filters.device_type) {
-    return queryDeviceHourlyTotals(conn, start, end, filters, cutoffHour);
-  }
-  if (hasCityFilter(filters)) {
-    return queryCitySessionTotals(conn, start, end, filters, cutoffHour);
-  }
-  if (filters.product_id || hasSnapshotFilters(filters)) {
-    return queryHourlyProductSessionTotals(conn, start, end, cutoffHour, filters);
-  }
-  return queryHourlySessionTotals(conn, start, end, cutoffHour);
 }
 
 function buildSnapshotSessionFilters(filters = {}) {
@@ -869,7 +806,7 @@ async function queryHourlyProductSessionTotals(conn, start, end, cutoffHour = 23
   return rows?.[0] || {};
 }
 
-async function getReturnsSnapshot(conn, start, end, filters = {}) {
+async function getReturnsSnapshot(conn, start, end, filters = {}, cutoffTime = null) {
   if (hasCityFilter(filters)) {
     return {
       cancelled_orders: null,
@@ -881,14 +818,14 @@ async function getReturnsSnapshot(conn, start, end, filters = {}) {
     const totals = await queryUtmAggregateTotals(conn, start, end, filters, {
       granularity: "daily",
     });
-    const returnTotals = await computeReturnCounts({ start, end, conn, filters });
+    const returnTotals = await computeReturnCounts({ start, end, conn, filters, cutoffTime });
     return {
       cancelled_orders: Number(totals?.cancelled_orders || 0),
       refunded_orders: Number(totals?.refunded_orders || 0),
       rto_orders: Number(returnTotals?.rto_orders || 0),
     };
   }
-  const rows = await computeReturnCounts({ start, end, conn, filters });
+  const rows = await computeReturnCounts({ start, end, conn, filters, cutoffTime });
   return {
     cancelled_orders: Number(rows.cancelled_orders || 0),
     refunded_orders: Number(rows.refunded_orders || 0),
@@ -1252,15 +1189,26 @@ async function queryDailyIntentRows(conn, start, end) {
   }
 }
 
-function buildSummaryMetric(currentValue, previousValue, deltaCurrent = currentValue, deltaPrevious = previousValue) {
-  const diff = Number(deltaCurrent || 0) - Number(deltaPrevious || 0);
-  const pct = computePercentDelta(Number(deltaCurrent || 0), Number(deltaPrevious || 0));
+// "value" and "previous" are the numbers shown on the card, and the change is computed from exactly those two.
+// previousFull (only when the previous period was cut to the same time of day) is its whole-period figure.
+// comparable = false: the two cannot be compared fairly (daily-only data while today is still running).
+function buildSummaryMetric(currentValue, previousValue, { previousFull, comparable = true } = {}) {
+  const value = Number(currentValue || 0);
+  const previous = Number(previousValue || 0);
+  const diff = value - previous;
+  let diffPct = null; // nothing to compare with
+  if (comparable) {
+    if (previous > 0) diffPct = (diff / previous) * 100;
+    else if (value === 0) diffPct = 0;
+  }
   return {
-    value: Number(currentValue || 0),
-    previous: Number(previousValue || 0),
-    diff,
-    diff_pct: pct.diff_pct,
-    direction: pct.direction,
+    value,
+    previous,
+    diff: comparable ? diff : null,
+    diff_pct: diffPct,
+    direction: !comparable ? "flat" : diff > 0.0001 ? "up" : diff < -0.0001 ? "down" : "flat",
+    ...(previousFull !== undefined ? { previous_full: Number(previousFull || 0) } : {}),
+    ...(comparable ? {} : { basis: "full_day" }),
   };
 }
 
@@ -1278,192 +1226,6 @@ function buildUnavailableSummaryMetric() {
 function computeRatePercent(numerator, denominator) {
   const den = Number(denominator || 0);
   return den > 0 ? (Number(numerator || 0) / den) * 100 : 0;
-}
-
-async function getRowTwoComparisonSnapshots({
-  conn,
-  currentRange,
-  previousRange,
-  filters = {},
-  cutoffCtx,
-}) {
-  if (!(cutoffCtx?.includesToday || cutoffCtx?.currentRangeIncludesToday)) {
-    return null;
-  }
-
-  const {
-    currentCutoffHour,
-    currentOrderCutoffTime,
-    previousSessionCutoffHour,
-    previousOrderCutoffTime,
-  } = buildRowTwoComparisonCutoffs(cutoffCtx);
-
-  if (getUtmAggregateSource(filters, "hourly")) {
-    const [currentTotals, previousTotals] = await Promise.all([
-      queryUtmAggregateTotals(conn, currentRange.start, currentRange.end, filters, {
-        granularity: "hourly",
-        cutoffHour: currentCutoffHour,
-      }),
-      queryUtmAggregateTotals(conn, previousRange.start, previousRange.end, filters, {
-        granularity: "hourly",
-        cutoffHour: previousSessionCutoffHour,
-      }),
-    ]);
-
-    const currentTotalOrders = Number(currentTotals?.total_orders || 0);
-    const currentTotalSessions = Number(currentTotals?.total_sessions || 0);
-    const currentTotalAtcSessions = Number(currentTotals?.total_atc_sessions || 0);
-    const previousTotalOrders = Number(previousTotals?.total_orders || 0);
-    const previousTotalSessions = Number(previousTotals?.total_sessions || 0);
-    const previousTotalAtcSessions = Number(previousTotals?.total_atc_sessions || 0);
-
-    return {
-      current: {
-        total_orders: currentTotalOrders,
-        total_sessions: currentTotalSessions,
-        total_atc_sessions: currentTotalAtcSessions,
-        conversion_rate_percent:
-          currentTotalSessions > 0
-            ? (currentTotalOrders / currentTotalSessions) * 100
-            : 0,
-      },
-      previous: {
-        total_orders: previousTotalOrders,
-        total_sessions: previousTotalSessions,
-        total_atc_sessions: previousTotalAtcSessions,
-        conversion_rate_percent:
-          previousTotalSessions > 0
-            ? (previousTotalOrders / previousTotalSessions) * 100
-            : 0,
-      },
-    };
-  }
-
-  if (hasCityFilter(filters)) {
-    const [currentOrders, currentSessions, previousOrders, previousSessions] =
-      await Promise.all([
-        queryCityOrderSalesTotals(
-          conn,
-          currentRange.start,
-          currentRange.end,
-          filters,
-          currentCutoffHour,
-        ),
-        queryCitySessionTotals(
-          conn,
-          currentRange.start,
-          currentRange.end,
-          filters,
-          currentCutoffHour,
-        ),
-        queryCityOrderSalesTotals(
-          conn,
-          previousRange.start,
-          previousRange.end,
-          filters,
-          previousSessionCutoffHour,
-        ),
-        queryCitySessionTotals(
-          conn,
-          previousRange.start,
-          previousRange.end,
-          filters,
-          previousSessionCutoffHour,
-        ),
-      ]);
-
-    const currentTotalOrders = Number(currentOrders?.total_orders || 0);
-    const currentTotalSessions = Number(currentSessions?.total_sessions || 0);
-    const currentTotalAtcSessions = Number(
-      currentSessions?.total_atc_sessions || 0,
-    );
-    const previousTotalOrders = Number(previousOrders?.total_orders || 0);
-    const previousTotalSessions = Number(previousSessions?.total_sessions || 0);
-    const previousTotalAtcSessions = Number(
-      previousSessions?.total_atc_sessions || 0,
-    );
-
-    return {
-      current: {
-        total_orders: currentTotalOrders,
-        total_sessions: currentTotalSessions,
-        total_atc_sessions: currentTotalAtcSessions,
-        conversion_rate_percent:
-          currentTotalSessions > 0
-            ? (currentTotalOrders / currentTotalSessions) * 100
-            : 0,
-      },
-      previous: {
-        total_orders: previousTotalOrders,
-        total_sessions: previousTotalSessions,
-        total_atc_sessions: previousTotalAtcSessions,
-        conversion_rate_percent:
-          previousTotalSessions > 0
-            ? (previousTotalOrders / previousTotalSessions) * 100
-            : 0,
-      },
-    };
-  }
-
-  const [currentOrders, currentSessions, previousOrders, previousSessions] =
-    await Promise.all([
-      queryOrderSalesTotals(
-        conn,
-        currentRange.start,
-        currentRange.end,
-        filters,
-        currentOrderCutoffTime,
-      ),
-      queryCurrentRowTwoSessionTotals(
-        conn,
-        currentRange.start,
-        currentRange.end,
-        filters,
-        currentCutoffHour,
-      ),
-      queryOrderSalesTotals(
-        conn,
-        previousRange.start,
-        previousRange.end,
-        filters,
-        previousOrderCutoffTime,
-      ),
-      queryPreviousRowTwoSessionTotals(
-        conn,
-        previousRange.start,
-        previousRange.end,
-        filters,
-        previousSessionCutoffHour,
-      ),
-    ]);
-
-  const currentTotalOrders = Number(currentOrders?.total_orders || 0);
-  const currentTotalSessions = Number(currentSessions?.total_sessions || 0);
-  const currentTotalAtcSessions = Number(currentSessions?.total_atc_sessions || 0);
-  const previousTotalOrders = Number(previousOrders?.total_orders || 0);
-  const previousTotalSessions = Number(previousSessions?.total_sessions || 0);
-  const previousTotalAtcSessions = Number(previousSessions?.total_atc_sessions || 0);
-
-  return {
-    current: {
-      total_orders: currentTotalOrders,
-      total_sessions: currentTotalSessions,
-      total_atc_sessions: currentTotalAtcSessions,
-      conversion_rate_percent:
-        currentTotalSessions > 0
-          ? (currentTotalOrders / currentTotalSessions) * 100
-          : 0,
-    },
-    previous: {
-      total_orders: previousTotalOrders,
-      total_sessions: previousTotalSessions,
-      total_atc_sessions: previousTotalAtcSessions,
-      conversion_rate_percent:
-        previousTotalSessions > 0
-          ? (previousTotalOrders / previousTotalSessions) * 100
-          : 0,
-    },
-  };
 }
 
 function getComparableRange(start, end, compareStart, compareEnd) {
@@ -2178,7 +1940,7 @@ function buildMetricsSnapshotService(deps = {}) {
           }
           return queryOverallSummaryTotals(conn, start, end, brandKey);
         })(),
-        getReturnsSnapshot(conn, start, end, filters),
+        getReturnsSnapshot(conn, start, end, filters, cutoffTime),
       ]);
       return buildSnapshotPayload(
         {
@@ -2415,6 +2177,59 @@ function buildMetricsSnapshotService(deps = {}) {
     return { current, previous };
   }
 
+  // The previous period up to the same time of day: every day in full except its last one, which stops now.
+  // Orders and returns from raw tables are cut at the exact time. Hourly tables take the completed hours plus the
+  // running hour scaled by the minutes gone. Returns null when the source has no hourly grain.
+  async function getAlignedPrevious({ conn, brandKey, range, filters, cutoffTime, includeCheckout }) {
+    if (getProductTypeAggregateSource(filters, "daily")) return null;
+
+    const lastDay = range.end;
+    const [hour, minute] = cutoffTime.split(":").map(Number);
+    const fraction = minute / 60;
+    const hourlyOrders =
+      hasCityFilter(filters) ||
+      !!getUtmAggregateSource(filters, "hourly") ||
+      !!getDiscountAggregateSource(filters, "hourly");
+    const dayRange = { start: lastDay, end: lastDay };
+    const headRange =
+      range.start < lastDay
+        ? { start: range.start, end: formatIsoDate(new Date(parseIsoDate(lastDay).getTime() - DAY_MS)) }
+        : null;
+    const checkout = (from, to, cutoffHour) =>
+      includeCheckout
+        ? queryCheckoutInitiatedTotals(conn, from, to, cutoffHour, brandKey)
+        : Promise.resolve(0);
+
+    const [head, headCi, upToNow, completed, ciUpToNow, ciCompleted] = await Promise.all([
+      headRange ? getSnapshot({ conn, range: headRange, filters, brandKey }) : null,
+      headRange ? checkout(headRange.start, headRange.end, null) : 0,
+      getSnapshot({ conn, range: dayRange, filters, cutoffTime, brandKey }),
+      hour > 0
+        ? getSnapshot({ conn, range: dayRange, filters, cutoffTime: `${pad2(hour - 1)}:59:59`, brandKey })
+        : null,
+      checkout(lastDay, lastDay, hour),
+      hour > 0 ? checkout(lastDay, lastDay, hour - 1) : 0,
+    ]);
+
+    const scaled = (now, done) => Math.round(Number(done || 0) + (Number(now || 0) - Number(done || 0)) * fraction);
+    const hourly = (key) => scaled(upToNow[key], completed?.[key]);
+    const total = (key, tail) => Number(head?.[key] || 0) + Number(tail || 0);
+
+    const totals = {
+      total_orders: total("total_orders", hourlyOrders ? hourly("total_orders") : upToNow.total_orders),
+      total_sales: total("total_sales", hourlyOrders ? hourly("total_sales") : upToNow.total_sales),
+      total_sessions: total("total_sessions", hourly("total_sessions")),
+      total_atc_sessions: total("total_atc_sessions", hourly("total_atc_sessions")),
+      total_ci_events: Number(headCi || 0) + scaled(ciUpToNow, ciCompleted),
+    };
+    const returns = {
+      cancelled_orders: total("cancelled_orders", upToNow.cancelled_orders),
+      refunded_orders: total("refunded_orders", upToNow.refunded_orders),
+      rto_orders: total("rto_orders", upToNow.rto_orders),
+    };
+    return buildSnapshotPayload(totals, returns, "same-time");
+  }
+
   async function getDashboardSummary(spec) {
     const timezone = normalizeTimezone(spec.timezone);
     const compareRange = getComparableRange(
@@ -2428,97 +2243,34 @@ function buildMetricsSnapshotService(deps = {}) {
     }
     const cutoffCtx = buildCutoffContext(spec.start, spec.end, now(), timezone);
     const cutoffTime = cutoffCtx.includesToday ? cutoffCtx.cutoffTime : null;
-    const rowTwoCutoffCtx = buildCompletedHourCutoffContext(
-      spec.start,
-      spec.end,
-      now(),
-      timezone,
-    );
-    const useCompletedHourSummaryForUtm =
-      !!getUtmAggregateSource(spec.filters, "daily") &&
-      !!rowTwoCutoffCtx.currentRangeIncludesToday;
-    const useCompletedHourSummaryForDiscount =
-      !!getDiscountAggregateSource(spec.filters, "daily") &&
-      !!rowTwoCutoffCtx.currentRangeIncludesToday;
-    const totalPair = await getSnapshotPair({
+    const { current, previous: previousFull } = await getSnapshotPair({
       conn: spec.conn,
       brandKey: spec.brandKey,
       currentRange: { start: spec.start, end: spec.end },
       previousRange: compareRange,
       filters: spec.filters,
     });
-    const { current, previous } = totalPair;
-
-    const deltaPair = cutoffTime || useCompletedHourSummaryForUtm || useCompletedHourSummaryForDiscount
-      ? await getSnapshotPair({
-          conn: spec.conn,
-          brandKey: spec.brandKey,
-          currentRange: { start: spec.start, end: spec.end },
-          previousRange: compareRange,
-          filters: spec.filters,
-          cutoffTime,
-          currentCutoffHour: useCompletedHourSummaryForUtm || useCompletedHourSummaryForDiscount
-            ? rowTwoCutoffCtx.cutoffHour
-            : null,
-          previousCutoffHour: useCompletedHourSummaryForUtm || useCompletedHourSummaryForDiscount
-            ? rowTwoCutoffCtx.cutoffHour
-            : null,
-        })
-      : totalPair;
-
-    let deltaCurrent = deltaPair.current;
-    let deltaPrevious = deltaPair.previous;
-    if (spec.filters.sales_channel) {
-      const { sales_channel, ...filtersWithoutChannel } = spec.filters;
-      const pair = await getSnapshotPair({
-        conn: spec.conn,
-        brandKey: spec.brandKey,
-        currentRange: { start: spec.start, end: spec.end },
-        previousRange: compareRange,
-        filters: filtersWithoutChannel,
-        cutoffTime,
-        currentCutoffHour: useCompletedHourSummaryForUtm || useCompletedHourSummaryForDiscount
-          ? rowTwoCutoffCtx.cutoffHour
-          : null,
-        previousCutoffHour: useCompletedHourSummaryForUtm || useCompletedHourSummaryForDiscount
-          ? rowTwoCutoffCtx.cutoffHour
-          : null,
-      });
-      deltaCurrent = pair.current;
-      deltaPrevious = pair.previous;
-      void sales_channel;
-    }
 
     const discountActive = hasDiscountFilter(spec.filters);
     const cityActive = hasCityFilter(spec.filters);
     const combinedProductUtmSourceActive = isCombinedProductUtmSourceFilter(spec.filters);
     const productTypeActive = hasProductTypeFilter(spec.filters);
-    const rowTwoComparison = discountActive || productTypeActive
-      ? null
-      : await getRowTwoComparisonSnapshots({
-          conn: spec.conn,
-          currentRange: { start: spec.start, end: spec.end },
-          previousRange: compareRange,
-          filters: spec.filters,
-          cutoffCtx: rowTwoCutoffCtx,
-        });
-    const deltaRowTwoComparison =
-      spec.filters.sales_channel && rowTwoComparison
-        ? await getRowTwoComparisonSnapshots({
-            conn: spec.conn,
-            currentRange: { start: spec.start, end: spec.end },
-            previousRange: compareRange,
-            filters: {
-              ...spec.filters,
-              sales_channel: undefined,
-            },
-            cutoffCtx: rowTwoCutoffCtx,
-          })
-        : rowTwoComparison;
+    const checkoutUnavailable = discountActive || cityActive || combinedProductUtmSourceActive || productTypeActive;
 
-    const deltaCurrentRowTwo = deltaRowTwoComparison?.current || deltaCurrent;
-    const deltaPreviousRowTwo =
-      deltaRowTwoComparison?.previous || deltaPrevious;
+    // While the current range includes today it is still filling up, so the previous period is cut to match.
+    const aligned = cutoffTime
+      ? await getAlignedPrevious({
+          conn: spec.conn,
+          brandKey: spec.brandKey,
+          range: compareRange,
+          filters: spec.filters,
+          cutoffTime,
+          includeCheckout: !checkoutUnavailable,
+        })
+      : null;
+    const comparable = !cutoffTime || !!aligned;
+    const previous = aligned || previousFull;
+
     const intentPair = await queryIntentSummaryPair(
       spec.conn,
       { start: spec.start, end: spec.end },
@@ -2536,18 +2288,22 @@ function buildMetricsSnapshotService(deps = {}) {
           null,
           spec.brandKey,
         );
-    const checkoutInitiatedDeltaPair = cityActive
-      ? checkoutInitiatedPair
-      : rowTwoCutoffCtx.currentRangeIncludesToday
-        ? await queryCheckoutInitiatedPair(
-            spec.conn,
-            { start: spec.start, end: spec.end },
-            compareRange,
-            rowTwoCutoffCtx.cutoffHour,
-            rowTwoCutoffCtx.cutoffHour,
-            spec.brandKey,
-          )
-        : checkoutInitiatedPair;
+    const previousCi = aligned && !checkoutUnavailable ? aligned.total_ci_events : checkoutInitiatedPair.previous;
+    // one card: the same two numbers for display and for the change
+    const metric = (read) =>
+      buildSummaryMetric(read(current), read(previous), {
+        previousFull: aligned ? read(previousFull) : undefined,
+        comparable,
+      });
+    const checkoutMetric = (readCurrent, readPrevious, readFull) =>
+      buildSummaryMetric(readCurrent(), readPrevious(), {
+        previousFull: aligned ? readFull() : undefined,
+        comparable,
+      });
+    // the intent summary has one row per day, so it cannot be cut to a time of day
+    const intentMetric = (key) =>
+      buildSummaryMetric(currentIntent[key], previousIntent[key], { comparable: !cutoffTime });
+    const field = (key) => (snapshot) => snapshot[key];
 
     return {
       filter_options: null,
@@ -2555,145 +2311,59 @@ function buildMetricsSnapshotService(deps = {}) {
       range: { start: spec.start, end: spec.end },
       prev_range: compareRange,
       metrics: {
-        total_orders: buildSummaryMetric(
-          current.total_orders,
-          previous.total_orders,
-          deltaCurrent.total_orders,
-          deltaPrevious.total_orders,
-        ),
-        total_sales: buildSummaryMetric(
-          current.total_sales,
-          previous.total_sales,
-          deltaCurrent.total_sales,
-          deltaPrevious.total_sales,
-        ),
-        average_order_value: buildSummaryMetric(
-          current.average_order_value,
-          previous.average_order_value,
-          deltaCurrent.average_order_value,
-          deltaPrevious.average_order_value,
-        ),
+        total_orders: metric(field("total_orders")),
+        total_sales: metric(field("total_sales")),
+        average_order_value: metric(field("average_order_value")),
         conversion_rate: discountActive
           ? buildUnavailableSummaryMetric()
-          : buildSummaryMetric(
-              current.conversion_rate_percent,
-              previous.conversion_rate_percent,
-              deltaCurrentRowTwo.conversion_rate_percent,
-              deltaPreviousRowTwo.conversion_rate_percent,
-            ),
+          : metric(field("conversion_rate_percent")),
         total_sessions: discountActive
           ? buildUnavailableSummaryMetric()
-          : buildSummaryMetric(
-              current.total_sessions,
-              previous.total_sessions,
-              deltaCurrentRowTwo.total_sessions,
-              deltaPreviousRowTwo.total_sessions,
-            ),
+          : metric(field("total_sessions")),
         total_atc_sessions: discountActive
           ? buildUnavailableSummaryMetric()
-          : buildSummaryMetric(
-              current.total_atc_sessions,
-              previous.total_atc_sessions,
-              deltaCurrentRowTwo.total_atc_sessions,
-              deltaPreviousRowTwo.total_atc_sessions,
-            ),
-        total_ci_events: discountActive || cityActive || combinedProductUtmSourceActive || productTypeActive
+          : metric(field("total_atc_sessions")),
+        total_ci_events: checkoutUnavailable
           ? buildUnavailableSummaryMetric()
-          : buildSummaryMetric(
-              checkoutInitiatedPair.current,
-              checkoutInitiatedPair.previous,
-              checkoutInitiatedDeltaPair.current,
-              checkoutInitiatedDeltaPair.previous,
+          : checkoutMetric(
+              () => checkoutInitiatedPair.current,
+              () => previousCi,
+              () => checkoutInitiatedPair.previous,
             ),
-        checkout_rate: discountActive || cityActive || combinedProductUtmSourceActive || productTypeActive
+        checkout_rate: checkoutUnavailable
           ? buildUnavailableSummaryMetric()
-          : buildSummaryMetric(
-              computeRatePercent(checkoutInitiatedPair.current, current.total_sessions),
-              computeRatePercent(checkoutInitiatedPair.previous, previous.total_sessions),
-              computeRatePercent(
-                checkoutInitiatedDeltaPair.current,
-                deltaCurrentRowTwo.total_sessions,
-              ),
-              computeRatePercent(
-                checkoutInitiatedDeltaPair.previous,
-                deltaPreviousRowTwo.total_sessions,
-              ),
+          : checkoutMetric(
+              () => computeRatePercent(checkoutInitiatedPair.current, current.total_sessions),
+              () => computeRatePercent(previousCi, previous.total_sessions),
+              () => computeRatePercent(checkoutInitiatedPair.previous, previousFull.total_sessions),
             ),
         atc_rate: discountActive
           ? buildUnavailableSummaryMetric()
-          : buildSummaryMetric(
-              computeRatePercent(current.total_atc_sessions, current.total_sessions),
-              computeRatePercent(previous.total_atc_sessions, previous.total_sessions),
-              computeRatePercent(
-                deltaCurrentRowTwo.total_atc_sessions,
-                deltaCurrentRowTwo.total_sessions,
-              ),
-              computeRatePercent(
-                deltaPreviousRowTwo.total_atc_sessions,
-                deltaPreviousRowTwo.total_sessions,
-              ),
-            ),
+          : metric((s) => computeRatePercent(s.total_atc_sessions, s.total_sessions)),
         cancelled_orders: discountActive || cityActive || productTypeActive
           ? buildUnavailableSummaryMetric()
-          : buildSummaryMetric(
-              current.cancelled_orders,
-              previous.cancelled_orders,
-              deltaCurrent.cancelled_orders,
-              deltaPrevious.cancelled_orders,
-            ),
+          : metric(field("cancelled_orders")),
         refunded_orders: discountActive || cityActive || productTypeActive
           ? buildUnavailableSummaryMetric()
-          : buildSummaryMetric(
-              current.refunded_orders,
-              previous.refunded_orders,
-              deltaCurrent.refunded_orders,
-              deltaPrevious.refunded_orders,
-            ),
-        rto_orders: discountActive || cityActive || combinedProductUtmSourceActive || productTypeActive
+          : metric(field("refunded_orders")),
+        rto_orders: checkoutUnavailable
           ? buildUnavailableSummaryMetric()
-          : buildSummaryMetric(
-              current.rto_orders,
-              previous.rto_orders,
-              deltaCurrent.rto_orders,
-              deltaPrevious.rto_orders,
-            ),
-        rto_rate: discountActive || cityActive || combinedProductUtmSourceActive || productTypeActive
+          : metric(field("rto_orders")),
+        rto_rate: checkoutUnavailable
           ? buildUnavailableSummaryMetric()
-          : buildSummaryMetric(
-              current.rto_rate_percent,
-              previous.rto_rate_percent,
-              deltaCurrent.rto_rate_percent,
-              deltaPrevious.rto_rate_percent,
-            ),
-        high_intent_sessions: buildSummaryMetric(
-          currentIntent.high_intent_sessions,
-          previousIntent.high_intent_sessions,
-        ),
-        medium_intent_sessions: buildSummaryMetric(
-          currentIntent.medium_intent_sessions,
-          previousIntent.medium_intent_sessions,
-        ),
-        low_intent_sessions: buildSummaryMetric(
-          currentIntent.low_intent_sessions,
-          previousIntent.low_intent_sessions,
-        ),
-        high_intent_percent: buildSummaryMetric(
-          currentIntent.high_intent_percent,
-          previousIntent.high_intent_percent,
-        ),
-        medium_intent_percent: buildSummaryMetric(
-          currentIntent.medium_intent_percent,
-          previousIntent.medium_intent_percent,
-        ),
-        low_intent_percent: buildSummaryMetric(
-          currentIntent.low_intent_percent,
-          previousIntent.low_intent_percent,
-        ),
+          : metric(field("rto_rate_percent")),
+        high_intent_sessions: intentMetric("high_intent_sessions"),
+        medium_intent_sessions: intentMetric("medium_intent_sessions"),
+        low_intent_sessions: intentMetric("low_intent_sessions"),
+        high_intent_percent: intentMetric("high_intent_percent"),
+        medium_intent_percent: intentMetric("medium_intent_percent"),
+        low_intent_percent: intentMetric("low_intent_percent"),
       },
       sources: {
         current: current.source,
         previous: previous.source,
         hourly_cutoff: cutoffTime,
+        compare_basis: !cutoffTime ? "full" : aligned ? "same_time" : "full_day",
       },
     };
   }

@@ -160,6 +160,7 @@ function formatMetricValue(metricConfig, rawMetric, brandKey) {
 
 function formatDelta(metricConfig, rawMetric) {
   if (!rawMetric || rawMetric.unavailable) return null;
+  if (rawMetric.diff_pct === null) return null; // nothing fair to compare with: no change figure
   const value = metricConfig.getDelta(rawMetric);
   const direction = metricConfig.getDirection(rawMetric);
   return {

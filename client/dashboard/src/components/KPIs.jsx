@@ -229,6 +229,7 @@ function SortableMobileKpiCard({ id, card, isPinned, onTogglePin }) {
 }
 
 function MobileKpiPages({
+  compareLabel = "vs previous period",
   cards,
   footerCards = [],
   kpiLayout = DEFAULT_DESKTOP_KPI_LAYOUT,
@@ -385,7 +386,7 @@ function MobileKpiPages({
           {pinMessage ? (
             <p className="dz-ps" style={{ color: "var(--dz-warn)" }}>{pinMessage}</p>
           ) : pageCount > 1 ? (
-            <p className="dz-ps">vs previous period · page {pageIndex + 1} of {pageCount}</p>
+            <p className="dz-ps">{compareLabel} · page {pageIndex + 1} of {pageCount}</p>
           ) : null}
         </div>
         {pageCount > 1 ? (
@@ -1022,7 +1023,7 @@ function buildDesktopMetrics({
       value: data.cvr?.cvr ?? 0,
       formatter: (value) => nfPct.format(value),
       delta:
-        typeof data.cvrDeltaValue === "number" && data.cvrDelta
+        data.cvrDelta
           ? { value: data.cvrDeltaValue, direction: data.cvrDelta.direction }
           : undefined,
       compareValue: compareMode && data.prevCvr != null ? data.prevCvr / 100 : undefined,
@@ -1136,6 +1137,7 @@ function buildDesktopMetrics({
 }
 
 function DesktopKpiPages({
+  compareLabel = "vs previous period",
   cardsById,
   kpiLayout,
   onKpiLayoutChange,
@@ -1242,7 +1244,7 @@ function DesktopKpiPages({
           ) : isEditing ? (
             <p className="dz-ps">KPI edit mode: drag within pinned or unpinned groups. Page placement updates automatically.</p>
           ) : pages.length > 1 ? (
-            <p className="dz-ps">vs previous period · page {pageIndex + 1} of {pages.length}</p>
+            <p className="dz-ps">{compareLabel} · page {pageIndex + 1} of {pages.length}</p>
           ) : null}
         </div>
         <Stack direction="row" spacing={0.25} alignItems="center">
@@ -1441,12 +1443,18 @@ function buildIntentMetricState(metrics = {}) {
     sessions: Number(metrics?.[`${prefix}_intent_sessions`]?.value ?? 0),
     percent: Number(metrics?.[`${prefix}_intent_percent`]?.value ?? 0) / 100,
     sessionsDelta: {
-      diff_pct: Number(metrics?.[`${prefix}_intent_sessions`]?.diff_pct ?? 0),
-      direction: metrics?.[`${prefix}_intent_sessions`]?.direction ?? "flat",
+      diff_pct: metrics?.[`${prefix}_intent_sessions`]?.diff_pct ?? null,
+      direction:
+        metrics?.[`${prefix}_intent_sessions`]?.basis === "full_day"
+          ? "full_day"
+          : metrics?.[`${prefix}_intent_sessions`]?.direction ?? "flat",
     },
     percentDelta: {
-      diff_pct: Number(metrics?.[`${prefix}_intent_percent`]?.diff_pct ?? 0),
-      direction: metrics?.[`${prefix}_intent_percent`]?.direction ?? "flat",
+      diff_pct: metrics?.[`${prefix}_intent_percent`]?.diff_pct ?? null,
+      direction:
+        metrics?.[`${prefix}_intent_percent`]?.basis === "full_day"
+          ? "full_day"
+          : metrics?.[`${prefix}_intent_percent`]?.direction ?? "flat",
     },
     prevSessions:
       metrics?.[`${prefix}_intent_sessions`]?.previous != null
@@ -1770,10 +1778,14 @@ function KPIs({
   ]);
 
   if (variant === "desktop_paged") {
+    // while today is running the previous period is cut at the same time of day
+    const compareLabel =
+      data.compareBasis === "same_time" ? "vs previous period at the same time" : "vs previous period";
     return (
       <>
         <Box sx={{ display: { xs: "none", md: "block" } }}>
           <DesktopKpiPages
+            compareLabel={compareLabel}
             cardsById={desktopCardsById}
             kpiLayout={desktopKpiLayout}
             onKpiLayoutChange={onDesktopKpiLayoutChange}
@@ -1782,6 +1794,7 @@ function KPIs({
           />
         </Box>
         <MobileKpiPages
+          compareLabel={compareLabel}
           cards={mobilePagedCards}
           footerCards={mobileFooterCards}
           kpiLayout={desktopKpiLayout}

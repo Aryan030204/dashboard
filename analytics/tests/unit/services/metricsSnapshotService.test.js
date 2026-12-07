@@ -218,150 +218,134 @@ describe("metricsSnapshotService", () => {
     expect(response.points[11].metrics.sessions).toBe(0);
   });
 
-  test("keeps row-two main values current while using completed-hour delta semantics", async () => {
+  // Same-time comparison: "previous" is cut to the time of day, and the change comes from the two shown numbers.
+  // The previous day by hour: 2 sessions-worth of data per field so the scaling is visible.
+  function sameTimeConn({ previousOrdersByNow = 4 } = {}) {
+    const calls = [];
     const conn = {
+      calls,
       query: jest.fn().mockImplementation((sql, options = {}) => {
-        const replacements = options.replacements || [];
-
-        if (sql.includes("FROM returns_fact")) {
-          return Promise.resolve([
-            { cancelled_orders: 0, refunded_orders: 0 },
-          ]);
-        }
-
-        if (sql.includes("FROM shopify_orders")) {
-          if (replacements[0] === "2026-03-31") {
-            return Promise.resolve([{ total_orders: 12, total_sales: 1200 }]);
-          }
-          return Promise.resolve([{ total_orders: 10, total_sales: 900 }]);
-        }
-
-        if (
-          sql.includes("FROM overall_summary") &&
-          sql.includes("current_total_orders")
-        ) {
-          return Promise.resolve([
-            {
-              current_total_orders: 14,
-              current_total_sales: 1400,
-              current_total_sessions: 120,
-              current_total_atc_sessions: 30,
-              previous_total_orders: 13,
-              previous_total_sales: 1300,
-              previous_total_sessions: 130,
-              previous_total_atc_sessions: 26,
-            },
-          ]);
-        }
-
-        if (
-          sql.includes("FROM overall_summary") &&
-          sql.includes("SUM(COALESCE(adjusted_total_sessions, total_sessions))")
-        ) {
-          if (replacements[0] === "2026-03-31") {
-            return Promise.resolve([
-              {
-                total_orders: 0,
-                total_sales: 0,
-                total_sessions: 120,
-                total_atc_sessions: 30,
-              },
-            ]);
-          }
-          return Promise.resolve([
-            {
-              total_orders: 0,
-              total_sales: 0,
-              total_sessions: 95,
-              total_atc_sessions: 19,
-            },
-          ]);
-        }
-
-        if (sql.includes("FROM hourly_sessions_summary_shopify")) {
-          if (sql.includes("SUM(ci_events)")) {
-            return Promise.resolve([{ total_ci_events: 0 }]);
-          }
-          const cutoffHour = replacements[2];
-          if (replacements[0] === "2026-03-31") {
-            if (cutoffHour === 11) {
-              return Promise.resolve([
-                { total_sessions: 110, total_atc_sessions: 28, total_ci_events: 18 },
-              ]);
-            }
-            return Promise.resolve([
-              { total_sessions: 120, total_atc_sessions: 30, total_ci_events: 20 },
-            ]);
-          }
-          if (cutoffHour === 11) {
-            return Promise.resolve([
-              { total_sessions: 100, total_atc_sessions: 20, total_ci_events: 14 },
-            ]);
-          }
-          return Promise.resolve([
-            { total_sessions: 130, total_atc_sessions: 26, total_ci_events: 16 },
-          ]);
-        }
-
+        const r = options.replacements || [];
+        calls.push({ sql, r });
         if (sql.includes("FROM daily_user_intent_summary")) {
-          return Promise.resolve([DEFAULT_INTENT_PAIR_ROW]);
+          return Promise.resolve([{ ...DEFAULT_INTENT_PAIR_ROW, current_high_sessions: 5, previous_high_sessions: 50 }]);
         }
-
+        if (sql.includes("FROM returns_fact")) {
+          if (sql.includes("current_cancelled_orders")) {
+            return Promise.resolve([{ current_cancelled_orders: 0, previous_cancelled_orders: 3 }]);
+          }
+          return Promise.resolve([{ cancelled_orders: 1, refunded_orders: 0, rto_orders: 0 }]);
+        }
+        if (sql.includes("current_total_orders")) {
+          return Promise.resolve([{
+            current_total_orders: 8, current_total_sales: 800, current_total_sessions: 200,
+            current_total_atc_sessions: 20, previous_total_orders: 35, previous_total_sales: 3500,
+            previous_total_sessions: 2000, previous_total_atc_sessions: 100,
+          }]);
+        }
+        if (sql.includes("FROM overall_summary")) {
+          // the full days before the last day of a longer previous range
+          return Promise.resolve([{ total_orders: 100, total_sales: 10000, total_sessions: 1000, total_atc_sessions: 100 }]);
+        }
+        if (sql.includes("FROM shopify_orders")) {
+          return Promise.resolve([{ total_orders: previousOrdersByNow, total_sales: previousOrdersByNow * 100 }]);
+        }
+        if (sql.includes("FROM hourly_sessions_summary_shopify")) {
+          const cutoff = r[2];
+          if (sql.includes("AS total_ci_events") && !sql.includes("total_atc_sessions")) {
+            if (cutoff === undefined) return Promise.resolve([{ total_ci_events: r[0] === "2026-03-31" ? 6 : 40 }]);
+            return Promise.resolve([{ total_ci_events: cutoff === 12 || cutoff === 0 ? 12 : 10 }]);
+          }
+          if (cutoff === 12) return Promise.resolve([{ total_sessions: 120, total_atc_sessions: 14 }]);
+          if (cutoff === 0) return Promise.resolve([{ total_sessions: 30, total_atc_sessions: 4 }]);
+          return Promise.resolve([{ total_sessions: 100, total_atc_sessions: 10 }]);
+        }
         throw new Error(`Unexpected SQL: ${sql}`);
       }),
     };
+    return conn;
+  }
 
-    const service = buildMetricsSnapshotService({
-      now: () => new Date("2026-03-31T06:30:00Z"),
-    });
-    const response = await service.getDashboardSummary({
+  const summary = (conn, nowIso, overrides = {}) =>
+    buildMetricsSnapshotService({ now: () => new Date(nowIso) }).getDashboardSummary({
       conn,
       brandKey: "PTS",
       start: "2026-03-31",
       end: "2026-03-31",
-      compareStart: null,
-      compareEnd: null,
+      compareStart: "2026-03-24",
+      compareEnd: "2026-03-24",
       filters: {},
+      ...overrides,
+    });
+  const NOON_THIRTY = "2026-03-31T07:00:00Z"; // 12:30 IST
+
+  test("today: previous is the same time of day and the change uses the shown numbers", async () => {
+    const { metrics, sources } = await summary(sameTimeConn(), NOON_THIRTY);
+
+    expect(sources.compare_basis).toBe("same_time");
+    expect(metrics.total_orders).toEqual({
+      value: 8, previous: 4, diff: 4, diff_pct: 100, direction: "up", previous_full: 35,
+    });
+    // completed hours (100) plus half of the running hour (120 - 100)
+    expect(metrics.total_sessions.previous).toBe(110);
+    expect(metrics.total_sessions.previous_full).toBe(2000);
+    expect(metrics.total_sessions.diff_pct).toBeCloseTo(((200 - 110) / 110) * 100);
+    expect(metrics.total_ci_events.previous).toBe(11);
+    expect(metrics.conversion_rate.previous).toBeCloseTo((4 / 110) * 100);
+    expect(metrics.cancelled_orders.previous).toBe(1);
+    expect(metrics.cancelled_orders.previous_full).toBe(3);
+    // daily-grain data cannot be cut: shown in full, with no change figure
+    expect(metrics.high_intent_sessions).toEqual({
+      value: 5, previous: 50, diff: null, diff_pct: null, direction: "flat", basis: "full_day",
+    });
+  });
+
+  test("today in a longer range: earlier days count in full, only the last day is cut", async () => {
+    const conn = sameTimeConn();
+    const { metrics } = await summary(conn, NOON_THIRTY, {
+      start: "2026-03-29", compareStart: "2026-03-22", compareEnd: "2026-03-24",
     });
 
-    expect(response.metrics.total_sessions).toEqual({
-      value: 120,
-      previous: 130,
-      diff: 10,
-      diff_pct: 10,
-      direction: "up",
+    expect(metrics.total_orders.previous).toBe(104);
+    expect(metrics.total_sessions.previous).toBe(1110);
+    const orderCuts = conn.calls.filter((c) => c.sql.includes("created_time < ?") && c.sql.includes("COUNT(DISTINCT order_name)"));
+    expect(orderCuts.length).toBeGreaterThan(0);
+    orderCuts.forEach((c) => expect(c.r.slice(0, 2)).toEqual(["2026-03-24", "2026-03-24"]));
+    const head = conn.calls.find((c) => c.sql.includes("FROM overall_summary") && !c.sql.includes("current_total_orders"));
+    expect(head.r.slice(-2)).toEqual(["2026-03-22", "2026-03-23"]);
+  });
+
+  test("just after midnight the running first hour is scaled, not dropped", async () => {
+    const { metrics } = await summary(sameTimeConn(), "2026-03-30T19:00:00Z"); // 00:30 IST on 31 Mar
+
+    expect(metrics.total_sessions.previous).toBe(15);
+    expect(metrics.total_ci_events.previous).toBe(6);
+  });
+
+  test("nothing to compare with gives no percentage instead of +100%", async () => {
+    const { metrics } = await summary(sameTimeConn({ previousOrdersByNow: 0 }), NOON_THIRTY);
+
+    expect(metrics.total_orders.previous).toBe(0);
+    expect(metrics.total_orders.diff_pct).toBeNull();
+    expect(metrics.total_orders.direction).toBe("up");
+  });
+
+  test("a sales channel filter is kept in the comparison", async () => {
+    const conn = sameTimeConn();
+    await summary(conn, NOON_THIRTY, { filters: { sales_channel: "web" } });
+
+    const cutOrders = conn.calls.filter((c) => c.sql.includes("FROM shopify_orders") && c.sql.includes("COUNT(DISTINCT order_name)"));
+    expect(cutOrders.length).toBeGreaterThan(0);
+    cutOrders.forEach((c) => expect(c.r).toContain("web"));
+  });
+
+  test("a finished range compares whole periods", async () => {
+    const { metrics, sources } = await summary(sameTimeConn(), "2026-04-05T07:00:00Z");
+
+    expect(sources.compare_basis).toBe("full");
+    expect(metrics.total_orders).toEqual({
+      value: 8, previous: 35, diff: -27, diff_pct: (-27 / 35) * 100, direction: "down",
     });
-    expect(response.metrics.total_atc_sessions).toEqual({
-      value: 30,
-      previous: 26,
-      diff: 8,
-      diff_pct: 40,
-      direction: "up",
-    });
-    expect(response.metrics.conversion_rate).toEqual({
-      value: 11.666666666666666,
-      previous: 10,
-      diff: 0.9090909090909083,
-      diff_pct: 9.090909090909083,
-      direction: "up",
-    });
-    expect(response.metrics.atc_rate.value).toBeCloseTo(25);
-    expect(response.metrics.atc_rate.previous).toBeCloseTo(20);
-    expect(response.metrics.atc_rate.diff).toBeCloseTo(5.4545454545);
-    expect(response.metrics.atc_rate.diff_pct).toBeCloseTo(27.2727272727);
-    expect(response.metrics.atc_rate.direction).toBe("up");
-    expect(response.metrics.total_ci_events).toEqual({
-      value: 20,
-      previous: 16,
-      diff: 4,
-      diff_pct: 28.57142857142857,
-      direction: "up",
-    });
-    expect(response.metrics.checkout_rate.value).toBeCloseTo(16.6666666667);
-    expect(response.metrics.checkout_rate.previous).toBeCloseTo(12.3076923077);
-    expect(response.metrics.checkout_rate.diff).toBeCloseTo(2.3636363636);
-    expect(response.metrics.checkout_rate.diff_pct).toBeCloseTo(16.8831168831);
-    expect(response.metrics.checkout_rate.direction).toBe("up");
   });
 
   test("builds summary filter options with discount codes", async () => {

@@ -20,7 +20,8 @@ async function rawSum(column, { start, end, conn }) {
   return Number(rows[0]?.total || 0);
 }
 
-async function computeReturnCounts({ start, end, conn, filters }) {
+// cutoffTime ("HH:MM:SS") keeps only orders created before that time of day (same-time comparisons, one day).
+async function computeReturnCounts({ start, end, conn, filters, cutoffTime = null }) {
   const parts = [];
   const params = [];
 
@@ -42,6 +43,7 @@ async function computeReturnCounts({ start, end, conn, filters }) {
       });
       if (built.clause) { parts.push(built.clause); params.push(...built.params); }
     }
+    if (cutoffTime) { parts.push("so.created_time < ?"); params.push(cutoffTime); }
     sql += parts.length ? ` WHERE ${parts.join(" AND ")}` : "";
     const rows = await conn.query(sql, { type: QueryTypes.SELECT, replacements: params });
     return {
@@ -60,6 +62,13 @@ async function computeReturnCounts({ start, end, conn, filters }) {
   `;
   if (start) { parts.push("order_created_date >= ?"); params.push(start); }
   if (end)   { parts.push("order_created_date <= ?"); params.push(end); }
+  if (cutoffTime) {
+    // EXISTS, not a join: shopify_orders has a row per line item and a join would count a return several times
+    parts.push(
+      "EXISTS (SELECT 1 FROM shopify_orders so WHERE so.order_id = returns_fact.order_id AND so.created_time < ?)",
+    );
+    params.push(cutoffTime);
+  }
   sql += parts.length ? ` WHERE ${parts.join(" AND ")}` : "";
   const rows = await conn.query(sql, { type: QueryTypes.SELECT, replacements: params });
   return {

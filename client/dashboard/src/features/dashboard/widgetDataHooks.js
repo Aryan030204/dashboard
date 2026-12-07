@@ -1,6 +1,8 @@
 /* eslint-disable react-refresh/only-export-components */
 import { useEffect, useMemo, useState } from "react";
 import { percentChange } from "../../lib/percentChange.js";
+import { deltaFrom, rateDelta } from "../../lib/summaryDelta.js";
+import { fetchSameTimeSplit, storeClock } from "../../lib/sameTimeSplit.js";
 import dayjs from "dayjs";
 import { useAppSelector } from "../../state/hooks.js";
 import { useDashboardDataApi } from "./DashboardDataProvider.jsx";
@@ -40,19 +42,8 @@ function buildIntentMetricState(metrics = {}) {
       sessions: sessionsMetric?.value ?? 0,
       percent:
         percentMetric?.value != null ? Number(percentMetric.value) / 100 : 0,
-      sessionsDelta: sessionsMetric
-        ? {
-            diff_pct: sessionsMetric.diff_pct ?? 0,
-            direction: sessionsMetric.direction ?? "flat",
-          }
-        : undefined,
-      percentDelta: percentMetric
-        ? {
-            diff_pct: percentMetric.diff_pct ?? 0,
-            diff_pp: percentMetric.diff_pp,
-            direction: percentMetric.direction ?? "flat",
-          }
-        : undefined,
+      sessionsDelta: sessionsMetric ? deltaFrom(sessionsMetric) : undefined,
+      percentDelta: percentMetric ? deltaFrom(percentMetric) : undefined,
       prevSessions: sessionsMetric?.previous ?? null,
       prevPercent:
         percentMetric?.previous != null
@@ -436,59 +427,19 @@ export function useDashboardKpiData({
             totalSessions: funnel.total_sessions,
             totalAtcSessions: funnel.total_atc_sessions,
             totalCiEvents: { value: 0 },
-            ordersDelta: {
-              diff_pct: m.total_orders?.diff_pct ?? 0,
-              direction: m.total_orders?.direction ?? "flat",
-            },
-            salesDelta: {
-              diff_pct: m.total_sales?.diff_pct ?? 0,
-              direction: m.total_sales?.direction ?? "flat",
-            },
-            aovDelta: {
-              diff_pct: m.average_order_value?.diff_pct ?? 0,
-              direction: m.average_order_value?.direction ?? "flat",
-            },
-            cvrDelta: {
-              diff_pct: m.conversion_rate?.diff_pct ?? 0,
-              diff_pp: m.conversion_rate?.diff_pp,
-              direction: m.conversion_rate?.direction ?? "flat",
-            },
-            sessDelta: {
-              diff_pct: m.total_sessions?.diff_pct ?? 0,
-              direction: m.total_sessions?.direction ?? "flat",
-            },
-            atcDelta: {
-              diff_pct: m.total_atc_sessions?.diff_pct ?? 0,
-              direction: m.total_atc_sessions?.direction ?? "flat",
-            },
-            ciDelta: {
-              diff_pct: m.total_ci_events?.diff_pct ?? 0,
-              direction: m.total_ci_events?.direction ?? "flat",
-            },
-            checkoutRateDelta: {
-              diff_pct: m.checkout_rate?.diff_pct ?? 0,
-              direction: m.checkout_rate?.direction ?? "flat",
-            },
-            atcRateDelta: {
-              diff_pct: m.atc_rate?.diff_pct ?? 0,
-              direction: m.atc_rate?.direction ?? "flat",
-            },
-            cancelledRateDelta: {
-              diff_pct: m.cancelled_orders?.diff_pct ?? 0,
-              direction: m.cancelled_orders?.direction ?? "flat",
-            },
-            refundedRateDelta: {
-              diff_pct: m.refunded_orders?.diff_pct ?? 0,
-              direction: m.refunded_orders?.direction ?? "flat",
-            },
-            rtoOrdersDelta: {
-              diff_pct: m.rto_orders?.diff_pct ?? 0,
-              direction: m.rto_orders?.direction ?? "flat",
-            },
-            rtoRateDelta: {
-              diff_pct: m.rto_rate?.diff_pct ?? 0,
-              direction: m.rto_rate?.direction ?? "flat",
-            },
+            ordersDelta: deltaFrom(m.total_orders),
+            salesDelta: deltaFrom(m.total_sales),
+            aovDelta: deltaFrom(m.average_order_value),
+            cvrDelta: deltaFrom(m.conversion_rate),
+            sessDelta: deltaFrom(m.total_sessions),
+            atcDelta: deltaFrom(m.total_atc_sessions),
+            ciDelta: deltaFrom(m.total_ci_events),
+            checkoutRateDelta: deltaFrom(m.checkout_rate),
+            atcRateDelta: deltaFrom(m.atc_rate),
+            cancelledRateDelta: rateDelta(m.cancelled_orders, m.total_orders),
+            refundedRateDelta: rateDelta(m.refunded_orders, m.total_orders),
+            rtoOrdersDelta: deltaFrom(m.rto_orders),
+            rtoRateDelta: deltaFrom(m.rto_rate),
             prevOrders: m.total_orders?.previous ?? null,
             prevSales: m.total_sales?.previous ?? null,
             prevAov: m.average_order_value?.previous ?? null,
@@ -498,6 +449,15 @@ export function useDashboardKpiData({
             prevCiEvents: m.total_ci_events?.previous ?? null,
             prevCheckoutRate: m.checkout_rate?.previous ?? null,
             prevAtcRate: m.atc_rate?.previous ?? null,
+            compareBasis: summaryResp?.sources?.compare_basis ?? null,
+            prevCancelledRate:
+              (m.total_orders?.previous ?? 0) > 0
+                ? (m.cancelled_orders?.previous ?? 0) / m.total_orders.previous
+                : null,
+            prevRefundedRate:
+              (m.total_orders?.previous ?? 0) > 0
+                ? (m.refunded_orders?.previous ?? 0) / m.total_orders.previous
+                : null,
             prevCancelledOrders: m.cancelled_orders?.previous ?? null,
             prevRefundedOrders: m.refunded_orders?.previous ?? null,
             prevRtoOrders: m.rto_orders?.previous ?? null,
@@ -564,6 +524,7 @@ export function useDashboardKpiData({
           const atcSessions = m.total_atc_sessions?.value ?? 0;
           const intentMetrics = buildIntentMetricState(m);
           setData({
+            compareBasis: resp.sources?.compare_basis ?? null,
             orders,
             sales,
             aov: { aov: m.average_order_value?.value ?? 0 },
@@ -600,59 +561,19 @@ export function useDashboardKpiData({
             intentMetrics,
             totalSessions: sessions,
             totalAtcSessions: atcSessions,
-            ordersDelta: {
-              diff_pct: m.total_orders?.diff_pct ?? 0,
-              direction: m.total_orders?.direction ?? "flat",
-            },
-            salesDelta: {
-              diff_pct: m.total_sales?.diff_pct ?? 0,
-              direction: m.total_sales?.direction ?? "flat",
-            },
-            aovDelta: {
-              diff_pct: m.average_order_value?.diff_pct ?? 0,
-              direction: m.average_order_value?.direction ?? "flat",
-            },
-            cvrDelta: {
-              diff_pct: m.conversion_rate?.diff_pct ?? 0,
-              diff_pp: m.conversion_rate?.diff_pp,
-              direction: m.conversion_rate?.direction ?? "flat",
-            },
-            sessDelta: {
-              diff_pct: m.total_sessions?.diff_pct ?? 0,
-              direction: m.total_sessions?.direction ?? "flat",
-            },
-            atcDelta: {
-              diff_pct: m.total_atc_sessions?.diff_pct ?? 0,
-              direction: m.total_atc_sessions?.direction ?? "flat",
-            },
-            ciDelta: {
-              diff_pct: m.total_ci_events?.diff_pct ?? 0,
-              direction: m.total_ci_events?.direction ?? "flat",
-            },
-            checkoutRateDelta: {
-              diff_pct: m.checkout_rate?.diff_pct ?? 0,
-              direction: m.checkout_rate?.direction ?? "flat",
-            },
-            atcRateDelta: {
-              diff_pct: m.atc_rate?.diff_pct ?? 0,
-              direction: m.atc_rate?.direction ?? "flat",
-            },
-            cancelledRateDelta: {
-              diff_pct: m.cancelled_orders?.diff_pct ?? 0,
-              direction: m.cancelled_orders?.direction ?? "flat",
-            },
-            refundedRateDelta: {
-              diff_pct: m.refunded_orders?.diff_pct ?? 0,
-              direction: m.refunded_orders?.direction ?? "flat",
-            },
-            rtoOrdersDelta: {
-              diff_pct: m.rto_orders?.diff_pct ?? 0,
-              direction: m.rto_orders?.direction ?? "flat",
-            },
-            rtoRateDelta: {
-              diff_pct: m.rto_rate?.diff_pct ?? 0,
-              direction: m.rto_rate?.direction ?? "flat",
-            },
+            ordersDelta: deltaFrom(m.total_orders),
+            salesDelta: deltaFrom(m.total_sales),
+            aovDelta: deltaFrom(m.average_order_value),
+            cvrDelta: deltaFrom(m.conversion_rate),
+            sessDelta: deltaFrom(m.total_sessions),
+            atcDelta: deltaFrom(m.total_atc_sessions),
+            ciDelta: deltaFrom(m.total_ci_events),
+            checkoutRateDelta: deltaFrom(m.checkout_rate),
+            atcRateDelta: deltaFrom(m.atc_rate),
+            cancelledRateDelta: rateDelta(m.cancelled_orders, m.total_orders),
+            refundedRateDelta: rateDelta(m.refunded_orders, m.total_orders),
+            rtoOrdersDelta: deltaFrom(m.rto_orders),
+            rtoRateDelta: deltaFrom(m.rto_rate),
             prevOrders: m.total_orders?.previous ?? null,
             prevSales: m.total_sales?.previous ?? null,
             prevAov: m.average_order_value?.previous ?? null,
@@ -859,6 +780,8 @@ export function useDashboardModeOfPaymentData({
   const city = query?.city;
   const productType = query?.product_type;
   const timezone = query?.timezone;
+  const compareStart = query?.compare_start;
+  const compareEnd = query?.compare_end;
 
   useEffect(() => {
     let cancelled = false;
@@ -871,7 +794,9 @@ export function useDashboardModeOfPaymentData({
 
     const load = async () => {
       try {
-        const prevRangeData = getPreviousRange(start, end);
+        // the compare range the user picked, else the window just before the selected one
+        const prevRangeData =
+          compareStart && compareEnd ? { start: compareStart, end: compareEnd } : getPreviousRange(start, end);
         setPrevRange(prevRangeData);
         const baseParams = {
           brand_key: brandKey,
@@ -900,36 +825,18 @@ export function useDashboardModeOfPaymentData({
 
         const splitTimezone =
           currOrders?.timezone || currSales?.timezone || timezone || "Asia/Kolkata";
-        const hourLte = getHourlyCutoffForTodayRange(start, end, splitTimezone);
-        const compareArgs = Number.isInteger(hourLte)
-          ? { ...baseParams, hour_lte: hourLte }
-          : baseParams;
-
-        const [
-          currCompareOrders,
-          currCompareSales,
-          prevCompareOrders,
-          prevCompareSales,
-        ] = Number.isInteger(hourLte)
-          ? await Promise.all([
-              getOrderSplit({ start, end, ...compareArgs }),
-              getPaymentSalesSplit({ start, end, ...compareArgs }),
-              prevRangeData.start
-                ? getOrderSplit({
-                    start: prevRangeData.start,
-                    end: prevRangeData.end,
-                    ...compareArgs,
-                  })
-                : Promise.resolve({}),
-              prevRangeData.start
-                ? getPaymentSalesSplit({
-                    start: prevRangeData.start,
-                    end: prevRangeData.end,
-                    ...compareArgs,
-                  })
-                : Promise.resolve({}),
-            ])
-          : [null, null, prevFullOrders, prevFullSales];
+        // While today is running the previous period is cut at the same time of day. The change is computed from
+        // the current figures shown and these.
+        let prevCompareOrders = prevFullOrders;
+        let prevCompareSales = prevFullSales;
+        const includesToday = Number.isInteger(getHourlyCutoffForTodayRange(start, end, splitTimezone));
+        if (includesToday && prevRangeData.start) {
+          const clock = storeClock(splitTimezone);
+          [prevCompareOrders, prevCompareSales] = await Promise.all([
+            fetchSameTimeSplit((args) => getOrderSplit({ ...baseParams, ...args }), prevRangeData, clock),
+            fetchSameTimeSplit((args) => getPaymentSalesSplit({ ...baseParams, ...args }), prevRangeData, clock),
+          ]);
+        }
 
         if (cancelled) return;
 
@@ -1013,15 +920,11 @@ export function useDashboardModeOfPaymentData({
           };
         };
 
-        const qtyData = processMetric(
-          currOrders,
-          currCompareOrders,
+        const qtyData = processMetric(currOrders, null,
           prevCompareOrders,
           "quantity",
         );
-        const valData = processMetric(
-          currSales,
-          currCompareSales,
+        const valData = processMetric(currSales, null,
           prevCompareSales,
           "value",
         );
@@ -1059,6 +962,8 @@ export function useDashboardModeOfPaymentData({
     salesChannel,
     start,
     timezone,
+    compareStart,
+    compareEnd,
     utmCampaign,
     utmMedium,
     utmSource,
