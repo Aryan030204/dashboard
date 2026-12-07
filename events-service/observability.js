@@ -183,9 +183,15 @@ function sentryErrorMiddleware(err, req, _res, next) {
 }
 
 function setupProcessHandlers() {
-  process.on("uncaughtException", (err) => captureError(err, null, { type: "uncaughtException" }));
+  // Always log: with Sentry off these were silent, and a failed startup left a running process that never listened.
+  process.on("uncaughtException", (err) => {
+    console.error("[events-service] uncaught exception:", err);
+    captureError(err, null, { type: "uncaughtException" });
+    process.exit(1);
+  });
   process.on("unhandledRejection", (reason) => {
     const err = reason instanceof Error ? reason : new Error(String(reason));
+    console.error("[events-service] unhandled rejection:", err);
     captureError(err, null, { type: "unhandledRejection" });
   });
 }
