@@ -352,48 +352,64 @@ app.get("/events", async (req, res) => {
 app.use(sentryErrorMiddleware);
 
 // ---- Start ------------------------------------------------------------------
-async function start() {
-  try {
-    await mongoose.connect(MONGO_URI, { dbName: MONGO_DB });
-    mongoose.connection.on("error", (err) => {
+const MONGO_RETRY_MS = 5000;
+
+// Keeps trying until Mongo answers, saying why each attempt failed.
+async function connectMongo() {
+  for (;;) {
+    logger.info("[events-service] connecting to Mongo");
+    try {
+      await mongoose.connect(MONGO_URI, { dbName: MONGO_DB });
+      break;
+    } catch (err) {
       recordMongoConnectionError();
-      captureError(err, null, { type: "mongo_connection" });
-    });
-    logger.info("[events-service] Mongo connected");
-    kafkaPublisher.start(); // non-blocking; /custom-events answers 503 until Kafka connects
-    const port = Number(process.env.PORT || 5006);
-    app.listen(port, () => {
-      logger.info(`[events-service] listening on :${port}`);
-      registerWithHealthMonitor({
-        serviceName: "events-service",
-        baseUrl: "http://events-service:5006",
-        healthEndpoint: "/health",
-        dependencies: ["mongo", "redis", "kafka"],
-        endpoints: [
-          { path: "/health", method: "GET", critical: true, intervalSeconds: 3600, successStatusFamily: "2xx" },
-          { path: "/health/monitor", method: "GET", critical: true, intervalSeconds: 3600, successStatusFamily: "2xx" },
-        ],
-        discoveredRoutes: collectRoutes(app, { sourceModule: "app.js" }),
-      }, logger);
-
-      // Warm inventory cache in the background so service health is not blocked
-      // on cross-brand DB/Redis work during container startup.
-      runInventoryCacheRefresh().catch((err) => {
-        logger.error("[inventory-cache] Initial refresh error:", err);
-      });
-
-      setInterval(() => {
-        runInventoryCacheRefresh().catch((err) => {
-          logger.error("[inventory-cache] Scheduled refresh error:", err);
-        });
-      }, INVENTORY_CACHE_REFRESH_MS);
-    });
-  } catch (err) {
-    recordMongoConnectionError();
-    captureError(err, null, { type: "startup" });
-    console.error("Failed to start events-service", err);
-    process.exit(1);
+      captureError(err, null, { type: "startup" });
+      logger.error(`[events-service] Mongo connection failed, retrying: ${err.name}: ${err.message}`);
+      await new Promise((resolve) => setTimeout(resolve, MONGO_RETRY_MS));
+    }
   }
+  mongoose.connection.on("error", (err) => {
+    recordMongoConnectionError();
+    captureError(err, null, { type: "mongo_connection" });
+  });
+  logger.info("[events-service] Mongo connected");
+}
+
+// The inventory cache reads its brand credentials from Mongo, so it starts once Mongo is there.
+function startInventoryCacheSchedule() {
+  // Warm inventory cache in the background so nothing waits on cross-brand DB/Redis work.
+  runInventoryCacheRefresh().catch((err) => {
+    logger.error("[inventory-cache] Initial refresh error:", err);
+  });
+
+  setInterval(() => {
+    runInventoryCacheRefresh().catch((err) => {
+      logger.error("[inventory-cache] Scheduled refresh error:", err);
+    });
+  }, INVENTORY_CACHE_REFRESH_MS);
+}
+
+// Listens before Mongo is connected: /custom-events (Kafka) and /inventory (Redis) do not need it, and a slow or
+// unreachable Mongo must not leave the container unhealthy.
+function start() {
+  kafkaPublisher.start(); // non-blocking; /custom-events answers 503 until Kafka connects
+  const port = Number(process.env.PORT || 5006);
+  app.listen(port, () => {
+    logger.info(`[events-service] listening on :${port}`);
+    registerWithHealthMonitor({
+      serviceName: "events-service",
+      baseUrl: "http://events-service:5006",
+      healthEndpoint: "/health",
+      dependencies: ["mongo", "redis", "kafka"],
+      endpoints: [
+        { path: "/health", method: "GET", critical: true, intervalSeconds: 3600, successStatusFamily: "2xx" },
+        { path: "/health/monitor", method: "GET", critical: true, intervalSeconds: 3600, successStatusFamily: "2xx" },
+      ],
+      discoveredRoutes: collectRoutes(app, { sourceModule: "app.js" }),
+    }, logger);
+
+    connectMongo().then(startInventoryCacheSchedule);
+  });
 }
 
 for (const signal of ["SIGTERM", "SIGINT"]) {
