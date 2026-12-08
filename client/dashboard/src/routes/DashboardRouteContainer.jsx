@@ -632,7 +632,8 @@ export default function DashboardRouteContainer({
               />
             )}
           </Grid>
-          <Grid size={{ xs: 12, md: 4 }}>
+          {/* Side by side, the pages card takes the Mode of payment card's height (absolute, so it never sets the row's). */}
+          <Grid size={{ xs: 12, md: 4 }} sx={{ position: "relative" }}>
             {isLongRangeDashboard ? (
               <DashboardUnavailableCard
                 title="Top 5 Pages"
@@ -644,6 +645,13 @@ export default function DashboardRouteContainer({
                 query={generalMetricsQuery}
                 metric={webVitalsMetric}
                 onMetricChange={setWebVitalsMetric}
+                sx={{
+                  position: { md: "absolute" },
+                  inset: { md: 0 },
+                  height: { xs: "auto", md: "auto" },
+                  minHeight: { xs: 320, md: 0 },
+                  maxHeight: "none",
+                }}
               />
             )}
           </Grid>

@@ -7,12 +7,25 @@ const nfFull = new Intl.NumberFormat('en-IN');
 const rate = (part, whole) => (whole > 0 ? (part / whole) * 100 : null);
 const formatRate = (value) => (value === null ? '–' : `${value.toFixed(2)}%`);
 
+// Share lost since the previous step. Nothing when there is no previous step or this one is larger than it.
+function DropOff({ count, previousStep, from }) {
+    if (!(previousStep > 0) || count > previousStep) return null;
+    const drop = 100 - (count / previousStep) * 100;
+    return (
+        <span className="dz-num" style={{ display: 'block', fontSize: 11.5, color: 'var(--dz-muted)' }}>
+            <span style={{ color: 'var(--dz-bad)', fontWeight: 600 }}>{drop.toFixed(1)}% drop</span> from {from}
+        </span>
+    );
+}
+
+// Change against the comparison period, beside the figure.
+const VsPrev = ({ value }) => <ChangeBadge value={value} inline />;
+
 function FunnelRow({ label, color, row, strong = false }) {
-    const atcRate = rate(row.atc_sessions, row.sessions);
     const cvr = rate(row.orders, row.sessions);
     const weight = { fontWeight: strong ? 700 : 600 };
     return (
-        <tr>
+        <tr style={{ verticalAlign: 'top' }}>
             <td>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, ...(strong ? weight : null) }}>
                     {color ? <i className="dz-sw" style={{ background: color }} /> : null}
@@ -21,20 +34,21 @@ function FunnelRow({ label, color, row, strong = false }) {
             </td>
             <td className="is-r">
                 <b style={weight}>{nfFull.format(row.sessions)}</b>
-                <ChangeBadge value={percentChange(row.sessions, row.prev_sessions)} />
+                <VsPrev value={percentChange(row.sessions, row.prev_sessions)} />
             </td>
             <td className="is-r">
                 <b style={weight}>{nfFull.format(row.atc_sessions)}</b>
-                <span className="dz-muted" style={{ marginLeft: 6, fontSize: 11.5 }}>{formatRate(atcRate)}</span>
-                <ChangeBadge value={percentChange(row.atc_sessions, row.prev_atc_sessions)} />
+                <VsPrev value={percentChange(row.atc_sessions, row.prev_atc_sessions)} />
+                <DropOff count={row.atc_sessions} previousStep={row.sessions} from="sessions" />
             </td>
             <td className="is-r">
                 <b style={weight}>{nfFull.format(row.orders)}</b>
-                <ChangeBadge value={percentChange(row.orders, row.prev_orders)} />
+                <VsPrev value={percentChange(row.orders, row.prev_orders)} />
+                <DropOff count={row.orders} previousStep={row.atc_sessions} from="ATC" />
             </td>
             <td className="is-r">
                 <b style={weight}>{formatRate(cvr)}</b>
-                <ChangeBadge value={cvr === null ? null : percentChange(cvr, rate(row.prev_orders, row.prev_sessions))} />
+                <VsPrev value={cvr === null ? null : percentChange(cvr, rate(row.prev_orders, row.prev_sessions))} />
             </td>
         </tr>
     );
@@ -60,7 +74,7 @@ export default function TrafficSourceFunnel({ query, mappingRules, customBuckets
 
     return (
         <div style={{ overflowX: 'auto' }}>
-            <table className="dz-tbl dz-num" style={{ width: '100%', minWidth: 520 }}>
+            <table className="dz-tbl dz-num" style={{ width: '100%', minWidth: 640 }}>
                 <thead>
                     <tr>
                         <th>Source group</th>
