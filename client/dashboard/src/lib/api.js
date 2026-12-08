@@ -1142,6 +1142,30 @@ export async function getPaymentSplitTrend(args) {
   };
 }
 
+// Sessions → ATC → orders per traffic split bucket, grouped with the same rules as the split.
+export async function getTrafficSourceFunnel(args) {
+  const base = { start: args.start, end: args.end };
+  if (args.compare_start) base.compare_start = args.compare_start;
+  if (args.compare_end) base.compare_end = args.compare_end;
+  const json = await getJSON("/metrics/traffic-source-funnel", appendBrandKey(base, args));
+
+  const toEntries = (rows, window) =>
+    (Array.isArray(rows) ? rows : []).map((row) => ({
+      window,
+      name: row.utm_source,
+      sessions: row.sessions,
+      atc_sessions: row.atc_sessions,
+      orders: row.orders,
+    }));
+  const entries = [...toEntries(json?.current, "current"), ...toEntries(json?.previous, "previous")];
+
+  return {
+    buckets: splitTraffic(entries, { buckets: trafficBuckets(args?.customBuckets), rules: args?.mappingRules || [] }),
+    prev_range: json?.prev_range || null,
+    error: json?.__error || !Array.isArray(json?.current),
+  };
+}
+
 export async function getTrafficSourceSplit(args) {
   const toDateString = (value) => {
     if (!value) return '';

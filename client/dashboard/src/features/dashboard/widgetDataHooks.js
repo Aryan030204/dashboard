@@ -710,6 +710,43 @@ export function useDashboardTrafficSourceSplitData({ query, mappingRules = [], c
   return { loading, data };
 }
 
+// Fetched only while mounted, i.e. once the Funnel view of the traffic split is opened.
+export function useDashboardTrafficSourceFunnelData({ query, mappingRules, customBuckets }) {
+  const { getTrafficSourceFunnel } = useDashboardDataApi();
+  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    // mappingRules null: the brand's traffic split setup is still loading.
+    if (!query?.start || !query?.end || mappingRules === null) {
+      return () => {
+        cancelled = true;
+      };
+    }
+    getTrafficSourceFunnel({ ...query, mappingRules, customBuckets })
+      .then((res) => {
+        if (!cancelled) {
+          setData(res);
+          setLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setData(null);
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [customBuckets, getTrafficSourceFunnel, mappingRules, query]);
+
+  return { loading, data };
+}
+
 function getPreviousRange(start, end) {
   if (!start || !end) return { start: null, end: null };
   const s = dayjs(start);

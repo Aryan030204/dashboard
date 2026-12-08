@@ -6,6 +6,7 @@ import { Doughnut } from 'react-chartjs-2';
 import { Chart as ChartJS, ArcElement, Tooltip as ChartTooltip } from 'chart.js';
 import dayjs from 'dayjs';
 import { useDashboardTrafficSourceSplitData } from "../features/dashboard/widgetDataHooks.js";
+import TrafficSourceFunnel from './TrafficSourceFunnel.jsx';
 
 ChartJS.register(ArcElement, ChartTooltip);
 
@@ -85,7 +86,10 @@ function BucketTooltip({ bucket, metric, total, showChange, x, y }) {
 }
 
 export default memo(function TrafficSourceSplit({ query, mappingRules = EMPTY, customBuckets = EMPTY }) {
+    const [view, setView] = useState('split'); // 'split' or 'funnel'
     const [metric, setMetric] = useState('sessions'); // 'sessions' or 'atc_sessions'
+    // The funnel's tables have no product column.
+    const hasProductFilter = [query?.product_id, query?.product_type].some((v) => (Array.isArray(v) ? v.length > 0 : !!v));
     const [hover, setHover] = useState(null); // { index, x, y, width } while a slice is hovered
 
     const { loading, data } = useDashboardTrafficSourceSplitData({ query, mappingRules, customBuckets });
@@ -172,20 +176,41 @@ export default memo(function TrafficSourceSplit({ query, mappingRules = EMPTY, c
             <div className="dz-ph">
                 <div style={{ minWidth: 0 }}>
                     <h2 className="dz-pt">Traffic split</h2>
-                    <p className="dz-ps">{compareLabel || 'By source group'} · hover a slice for its sources</p>
+                    <p className="dz-ps">
+                        {compareLabel || 'By source group'} · {view === 'split' ? 'hover a slice for its sources' : 'sessions to orders'}
+                    </p>
                 </div>
-                <Segmented
-                    ariaLabel="Traffic metric"
-                    value={metric}
-                    onChange={(next) => { setHover(null); setMetric(next); }}
-                    options={[
-                        { value: 'sessions', label: 'Sessions' },
-                        { value: 'atc_sessions', label: 'ATC sessions' },
-                    ]}
-                />
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end' }}>
+                    <Segmented
+                        ariaLabel="Traffic view"
+                        value={view}
+                        onChange={(next) => { setHover(null); setView(next); }}
+                        options={[
+                            { value: 'split', label: 'Split' },
+                            { value: 'funnel', label: 'Funnel' },
+                        ]}
+                    />
+                    {view === 'split' ? (
+                        <Segmented
+                            ariaLabel="Traffic metric"
+                            value={metric}
+                            onChange={(next) => { setHover(null); setMetric(next); }}
+                            options={[
+                                { value: 'sessions', label: 'Sessions' },
+                                { value: 'atc_sessions', label: 'ATC sessions' },
+                            ]}
+                        />
+                    ) : null}
+                </div>
             </div>
             <div className="dz-pb">
-                {loading ? (
+                {view === 'funnel' ? (
+                    hasProductFilter ? (
+                        <div className="dz-tbl-empty" style={{ margin: 0 }}>Funnel is not available with a product filter.</div>
+                    ) : (
+                        <TrafficSourceFunnel query={query} mappingRules={mappingRules} customBuckets={customBuckets} />
+                    )
+                ) : loading ? (
                     <Skeleton variant="rounded" width="100%" height={200} />
                 ) : !validData || empty ? (
                     <div className="dz-tbl-empty" style={{ margin: 0 }}>No traffic data for this selection.</div>

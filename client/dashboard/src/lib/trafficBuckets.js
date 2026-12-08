@@ -67,12 +67,12 @@ export function bucketOfSource(name, normalizedRules = []) {
 
 const pctChange = (curr, prev) => (prev === 0 ? (curr > 0 ? 100 : 0) : ((curr - prev) / prev) * 100);
 
-// Sessions and ATC sessions per bucket for the current and previous window, with each bucket's sources (current window,
-// most sessions first). `entries` are { window: "current" | "previous", name, sessions, atc_sessions }.
+// Sessions, ATC sessions and orders per bucket for the current and previous window, with each bucket's sources (current window,
+// most sessions first). `entries` are { window: "current" | "previous", name, sessions, atc_sessions, orders? }.
 export function splitTraffic(entries, { buckets = DEFAULT_TRAFFIC_BUCKETS, rules = [] } = {}) {
   const normalizedRules = normalizeTrafficRules(rules, buckets.map((b) => b.id));
   const stats = new Map(
-    buckets.map((b) => [b.id, { curr: { sessions: 0, atc_sessions: 0 }, prev: { sessions: 0, atc_sessions: 0 }, sources: new Map() }]),
+    buckets.map((b) => [b.id, { curr: { sessions: 0, atc_sessions: 0, orders: 0 }, prev: { sessions: 0, atc_sessions: 0, orders: 0 }, sources: new Map() }]),
   );
   for (const entry of entries) {
     const name = String(entry?.name || "").trim() || "Unknown";
@@ -82,6 +82,7 @@ export function splitTraffic(entries, { buckets = DEFAULT_TRAFFIC_BUCKETS, rules
     const side = entry.window === "current" ? bucket.curr : bucket.prev;
     side.sessions += sessions;
     side.atc_sessions += atc;
+    side.orders += Number(entry?.orders || 0);
     if (entry.window === "current") {
       const src = bucket.sources.get(name) || { name, sessions: 0, atc_sessions: 0 };
       src.sessions += sessions;
@@ -100,6 +101,8 @@ export function splitTraffic(entries, { buckets = DEFAULT_TRAFFIC_BUCKETS, rules
       atc_sessions: curr.atc_sessions,
       prev_sessions: prev.sessions,
       prev_atc_sessions: prev.atc_sessions,
+      orders: curr.orders,
+      prev_orders: prev.orders,
       delta: pctChange(curr.sessions, prev.sessions),
       atc_delta: pctChange(curr.atc_sessions, prev.atc_sessions),
       sources: Array.from(sources.values()).sort((x, y) => y.sessions - x.sessions),

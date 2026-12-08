@@ -23,6 +23,7 @@ const {
   buildLiveCutoffContext,
   buildCompletedHourCutoffContext,
   ciEventsSqlExpr,
+  buildNormalizedUtmSourceSql,
 } = require("./metricsFoundation");
 const {
   normalizeMetricRequest,
@@ -95,18 +96,6 @@ function appendCityWhere(sql, replacements, city, column = "city") {
   }
   replacements.push(...cities);
   return `${sql} AND ${column} IN (${cities.map(() => "?").join(", ")})`;
-}
-
-function buildNormalizedUtmSourceSql(column = "utm_source") {
-  return `
-    CASE
-      WHEN ${column} IS NULL
-        OR TRIM(${column}) = ''
-        OR LOWER(TRIM(${column})) IN ('(none)', 'none', 'null', 'direct')
-      THEN 'direct'
-      ELSE TRIM(${column})
-    END
-  `;
 }
 
 // The UTM tables use a case-insensitive collation, so GROUP BY merges "Google" and "google" into one row, but

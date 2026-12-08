@@ -54,6 +54,31 @@ function buildSplitController({ reportService }) {
       }
     },
 
+    trafficSourceFunnel: async (req, res) => {
+      try {
+        const parsed = parseRangeQuery(req.query, { timezone: req.tenantRoute?.timezone });
+        if (!parsed.ok) return res.status(400).json({ error: 'Invalid date range' });
+        const { start, end } = parsed.data;
+        if (isRangeOverDataRestrictionPeriod(start, end)) {
+          return res.json(buildLongRangeUnavailablePayload({ current: [], previous: [], prev_range: null }));
+        }
+        const brandConn = ensureBrandSequelize(req);
+        if (!brandConn.ok) return res.status(brandConn.status).json(brandConn.body);
+        return res.json(
+          await reportService.getTrafficSourceFunnel({
+            conn: brandConn.conn,
+            start,
+            end,
+            compareStart: req.query.compare_start || null,
+            compareEnd: req.query.compare_end || null,
+            timezone: req.tenantRoute?.timezone,
+          }),
+        );
+      } catch (e) {
+        return handleControllerError(res, e, 'traffic-source-funnel failed');
+      }
+    },
+
     orderSplit: async (req, res) => {
       try {
         const parsed = parseRangeQuery(req.query, { timezone: req.tenantRoute?.timezone });

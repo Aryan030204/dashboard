@@ -17,6 +17,8 @@ const {
   formatUtcDate,
   resolveCompareRange,
   buildCompletedHourOrderCutoffTime,
+  buildCompletedHourCutoffContext,
+  buildNormalizedUtmSourceSql,
 } = require("./metricsFoundation");
 const { matchDatePreset } = require("./metricsCacheService");
 
@@ -268,6 +270,64 @@ function buildMetricsReportService(deps = {}) {
     return {
       rows,
       prev_range: previousRange,
+    };
+  }
+
+  // Sessions, ATC sessions and orders per utm_source, for the Traffic split funnel. Each window is read on its own so a
+  // source seen in only one of them is kept. When the range includes today, the last compared day stops at the last
+  // completed hour. `previous` may repeat a source (whole days + the cut day): the caller sums by source.
+  async function getTrafficSourceFunnel({
+    conn,
+    start,
+    end,
+    compareStart = null,
+    compareEnd = null,
+    timezone = DEFAULT_TIMEZONE,
+    now = new Date(),
+  }) {
+    const previousRange = resolveCompareRange(start, end, compareStart, compareEnd);
+    const sourceSql = buildNormalizedUtmSourceSql();
+    const sumBySource = (from, to, hourLte = null) => {
+      const hourly = hourLte !== null;
+      return conn.query(
+        `
+          SELECT
+            ${sourceSql} AS utm_source,
+            COALESCE(SUM(sessions), 0) AS sessions,
+            COALESCE(SUM(atc_sessions), 0) AS atc_sessions,
+            COALESCE(SUM(orders), 0) AS orders
+          FROM ${hourly ? "utm_source_hourly" : "utm_source_daily"}
+          WHERE metric_date >= ? AND metric_date <= ?${hourly ? " AND metric_hour <= ?" : ""}
+          GROUP BY ${sourceSql}
+        `,
+        {
+          type: QueryTypes.SELECT,
+          replacements: hourly ? [from, to, hourLte] : [from, to],
+        },
+      );
+    };
+
+    const cutoff = buildCompletedHourCutoffContext(start, end, now, normalizeTimezone(timezone));
+    const cutoffHour = cutoff.currentRangeIncludesToday ? cutoff.cutoffHour : null;
+
+    let previousQueries = [];
+    if (previousRange) {
+      if (cutoffHour === null) {
+        previousQueries = [sumBySource(previousRange.start, previousRange.end)];
+      } else {
+        previousQueries = [sumBySource(previousRange.end, previousRange.end, cutoffHour)];
+        if (previousRange.start < previousRange.end) {
+          previousQueries.push(sumBySource(previousRange.start, shiftDays(previousRange.end, -1)));
+        }
+      }
+    }
+
+    const [current, ...previous] = await Promise.all([sumBySource(start, end), ...previousQueries]);
+    return {
+      current,
+      previous: previous.flat(),
+      prev_range: previousRange,
+      cutoff_hour: cutoffHour,
     };
   }
 
@@ -1334,6 +1394,7 @@ function buildMetricsReportService(deps = {}) {
 
   return {
     getTrafficSourceSplit,
+    getTrafficSourceFunnel,
     getPaymentSalesSplit,
     getOrderSplit,
     getPaymentSplitSummary,

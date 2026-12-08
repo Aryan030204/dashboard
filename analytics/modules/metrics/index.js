@@ -112,6 +112,7 @@ function buildMetricsRouter(sequelize) {
   router.get('/payment-split-summary', ...protectedBrand, split.paymentSplitSummary);
   router.get('/payment-split-trend', ...protectedBrand, split.paymentSplitTrend);
   router.get('/traffic-source-split', ...protectedBrand, split.trafficSourceSplit);
+  router.get('/traffic-source-funnel', ...protectedBrand, split.trafficSourceFunnel);
   router.get('/summary', requireTrustedPrincipal, authorizeBrandContext, summary.dashboardSummary);
   router.get('/data-restriction-config', requireTrustedPrincipal, summary.dataRestrictionConfig);
   router.get('/summary/brands', requireTrustedPrincipal, summary.dashboardSummaryBrands);

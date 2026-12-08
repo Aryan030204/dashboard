@@ -11,6 +11,7 @@ import {
   getDashboardSummary as apiGetDashboardSummary,
   getProductKpis as apiGetProductKpis,
   getTrafficSourceSplit as apiGetTrafficSourceSplit,
+  getTrafficSourceFunnel as apiGetTrafficSourceFunnel,
   getOrderSplit as apiGetOrderSplit,
   getPaymentSalesSplit as apiGetPaymentSalesSplit,
   getPaymentSplitSummary as apiGetPaymentSplitSummary,
@@ -141,6 +142,16 @@ export function DashboardDataProvider({ children }) {
       ),
     [requestResource],
   );
+  const getTrafficSourceFunnel = useCallback(
+    (params) =>
+      requestResource(
+        "traffic-source-funnel",
+        params,
+        apiGetTrafficSourceFunnel,
+        3,
+      ),
+    [requestResource],
+  );
   const getOrderSplit = useCallback(
     (params) => requestResource("order-split", params, apiGetOrderSplit, 3),
     [requestResource],
@@ -191,6 +202,7 @@ export function DashboardDataProvider({ children }) {
       getDashboardSummary,
       getProductKpis,
       getTrafficSourceSplit,
+      getTrafficSourceFunnel,
       getOrderSplit,
       getPaymentSalesSplit,
       getPaymentSplitSummary,
@@ -214,6 +226,7 @@ export function DashboardDataProvider({ children }) {
       getPaymentSplitSummary,
       getPaymentSplitTrend,
       getProductKpis,
+      getTrafficSourceFunnel,
       getTrafficSourceSplit,
       getWebPerformanceSummary,
       lastError,

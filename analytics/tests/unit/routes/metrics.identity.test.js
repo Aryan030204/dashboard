@@ -6,6 +6,7 @@ const mockController = {
   orderSplit: handler("orderSplit"),
   paymentSalesSplit: handler("paymentSalesSplit"),
   trafficSourceSplit: handler("trafficSourceSplit"),
+  trafficSourceFunnel: handler("trafficSourceFunnel"),
   dashboardSummary: handler("dashboardSummary"),
   summaryFilterOptions: handler("summaryFilterOptions"),
   topProductPages: handler("topProductPages"),

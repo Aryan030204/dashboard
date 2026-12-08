@@ -115,7 +115,21 @@ function ciEventsSqlExpr(brandKey) {
     : "COALESCE(ci_events, 0) + COALESCE(buy_now_events, 0)";
 }
 
+// Blank and "(none)" sources count as direct.
+function buildNormalizedUtmSourceSql(column = "utm_source") {
+  return `
+    CASE
+      WHEN ${column} IS NULL
+        OR TRIM(${column}) = ''
+        OR LOWER(TRIM(${column})) IN ('(none)', 'none', 'null', 'direct')
+      THEN 'direct'
+      ELSE TRIM(${column})
+    END
+  `;
+}
+
 module.exports = {
+  buildNormalizedUtmSourceSql,
   IST_OFFSET_MIN,
   DEFAULT_TIMEZONE,
   DAY_MS,
