@@ -20,7 +20,7 @@ services:
     networks:
       - saas-net
     healthcheck:
-      test: ["CMD-SHELL", "node -e \"const http = require('http'); const req = http.get('http://127.0.0.1:4015/health', res => { if (res.statusCode === 200) process.exit(0); else process.exit(1); }); req.on('error', () => process.exit(1)); req.end();\""]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4015/health"]
       interval: 10s
       timeout: 5s
       retries: 5
