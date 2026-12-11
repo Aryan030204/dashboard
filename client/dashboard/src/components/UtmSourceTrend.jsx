@@ -18,35 +18,14 @@ const rangeText = (start, end) => {
 
 // Hourly / daily trend of the sources picked in the UTM funnel table. `campaignOf`: set in the campaign drill-down,
 // where the picked names are campaigns of that source.
-export default function UtmSourceTrend({
-  brandKey,
-  selection,
-  campaignOf,
-  start: pickedStart,
-  end: pickedEnd,
-  compareStart: pickedCompareStart,
-  compareEnd: pickedCompareEnd,
-}) {
+export default function UtmSourceTrend({ brandKey, selection, campaignOf, start, end, compareStart, compareEnd }) {
   const theme = useTheme();
   const tokens = theme.palette.datumTokens || getTokens(theme.palette.mode);
   const { convertAmount, formatConvertedAmount } = useInrCurrency(brandKey, end);
-  const singleDay = pickedStart === pickedEnd;
+  const singleDay = start === end;
   const [metricId, setMetricId] = useState("sessions");
   const [pickedGranularity, setPickedGranularity] = useState(null);
   const granularity = singleDay ? "hourly" : pickedGranularity || "daily";
-
-  // Temporary: today's hourly UTM sessions are unreliable (the UTM pipeline filed them under the wrong hours), so the
-  // hourly view moves a range that includes today back one day; with the current range moved, the compare range
-  // moves too, keeping the same gap (today vs yesterday becomes yesterday vs the day before).
-  const today = dayjs().format("YYYY-MM-DD");
-  const dayBefore = (date) => (date ? dayjs(date).subtract(1, "day").format("YYYY-MM-DD") : date);
-  const shiftCurrent = granularity === "hourly" && !!pickedEnd && pickedEnd >= today;
-  const shiftCompare =
-    granularity === "hourly" && !!pickedCompareStart && (shiftCurrent || (pickedCompareEnd || pickedCompareStart) >= today);
-  const start = shiftCurrent ? dayBefore(pickedStart) : pickedStart;
-  const end = shiftCurrent ? dayBefore(pickedEnd) : pickedEnd;
-  const compareStart = shiftCompare ? dayBefore(pickedCompareStart) : pickedCompareStart;
-  const compareEnd = shiftCompare ? dayBefore(pickedCompareEnd) : pickedCompareEnd;
   const [chartMode, setChartMode] = useState("line");
   const [hidden, setHidden] = useState([]);
   const [pickedScale, setPickedScale] = useState(null);
@@ -61,6 +40,7 @@ export default function UtmSourceTrend({
     let cancelled = false;
     setState((prev) => ({ ...prev, loading: true, error: false }));
     // a range that includes today is still filling up: never served from the cache
+    const today = dayjs().format("YYYY-MM-DD");
     const finished = end < today && (!compareStart || (compareEnd || compareStart) < today);
 
     const load = async (name) => {
@@ -173,7 +153,6 @@ export default function UtmSourceTrend({
             </Typography>
             <Typography variant="caption" color="text.secondary">
               {rangeText(start, end)}
-              {shiftCurrent || shiftCompare ? " · today's hourly data is not ready, showing the day before" : ""}
               {granularity === "hourly" && !singleDay ? " · average per hour of the day" : ""}
               {hourLimit !== null ? " · completed hours only" : ""}
               {scale === "log" ? " · log scale" : ""}
