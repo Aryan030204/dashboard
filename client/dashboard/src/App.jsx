@@ -72,6 +72,7 @@ const MOBILE_NAV_ITEMS = [
   { id: "pnl", label: "P&L", icon: Wallet },
   { id: "ads", label: "Ads", icon: Megaphone },
   { id: "marketplace-history", label: "Marketplace history", icon: Tags },
+  { id: "shopify-changelog", label: "Shopify Changelog", icon: Store },
   { id: "tier-wise", label: "Tier-Wise Data", icon: MapPin },
   { id: "health-monitor", label: "Health Monitor", icon: HeartPulse },
   { id: "alerts", label: "Alerts", icon: Bell },
@@ -99,6 +100,7 @@ const TAB_ROUTE_MAP = {
   pnl: "/pnl",
   ads: "/ads",
   "marketplace-history": "/marketplace-history",
+  "shopify-changelog": "/shopify-changelog",
   "tier-wise": "/tier-wise",
   "health-monitor": "/health-monitor",
   alerts: "/alerts",
@@ -214,6 +216,8 @@ import AdsRouteContainer from "./routes/AdsRouteContainer.jsx";
 import WeeklyReportsRouteContainer from "./routes/WeeklyReportsRouteContainer.jsx";
 import NddSlaRouteContainer from "./routes/NddSlaRouteContainer.jsx";
 import MarketplaceHistoryRouteContainer from "./routes/MarketplaceHistoryRouteContainer.jsx";
+import ShopifyChangelogRouteContainer from "./routes/ShopifyChangelogRouteContainer.jsx";
+import { canViewShopifyChangelog } from "./pages/ShopifyChangelog/changelogFormat.js";
 import TierWiseRouteContainer from "./routes/TierWiseRouteContainer.jsx";
 const MobileFilterDrawer = lazy(
   () => import("./components/MobileFilterDrawer.jsx"),
@@ -693,6 +697,8 @@ export default function App() {
     return hasPermission("marketplace_panel");
   }, [hasPermission, isAuthor]);
 
+  const canAccessShopifyChangelog = canViewShopifyChangelog(user, activeBrandKey);
+
   const canAccessTierWisePanel = useMemo(() => {
     if (isAuthor) return true;
     return hasPermission("tier_wise_panel");
@@ -735,6 +741,7 @@ export default function App() {
     if (canAccessWeeklyReportsPanel) tabs.push("weekly-reports");
     if (canAccessNddSlaPanel) tabs.push("ndd-sla");
     if (canAccessMarketplacePanel) tabs.push("marketplace-history");
+    if (canAccessShopifyChangelog) tabs.push("shopify-changelog");
     if (canAccessTierWisePanel) tabs.push("tier-wise");
     // Everyone has Settings; it is not a panel that was granted, so the checks below leave it out.
     tabs.push("settings");
@@ -755,6 +762,7 @@ export default function App() {
     canAccessWeeklyReportsPanel,
     canAccessNddSlaPanel,
     canAccessMarketplacePanel,
+    canAccessShopifyChangelog,
     canAccessTierWisePanel,
     isAuthor,
   ]);
@@ -1442,6 +1450,7 @@ export default function App() {
       authorTab === "weekly-reports" ||
       authorTab === "ndd-sla" ||
       authorTab === "marketplace-history" ||
+      authorTab === "shopify-changelog" ||
       authorTab === "tier-wise" ||
       authorTab === "settings"
     ) {
@@ -2045,6 +2054,7 @@ export default function App() {
       authorTab === "weekly-reports" ||
       authorTab === "ndd-sla" ||
       authorTab === "marketplace-history" ||
+      authorTab === "shopify-changelog" ||
       authorTab === "tier-wise" ||
       authorTab === "settings"
     ) {
@@ -2451,6 +2461,10 @@ export default function App() {
         return (
           <MarketplaceHistoryRouteContainer hasBrand={hasBrand} activeBrandKey={activeBrandKey} />
         );
+      case "shopify-changelog":
+        return canAccessShopifyChangelog ? (
+          <ShopifyChangelogRouteContainer hasBrand={hasBrand} activeBrandKey={activeBrandKey} />
+        ) : null;
       case "session-analytics":
         return (
           <SessionAnalyticsRouteContainer
@@ -2781,7 +2795,7 @@ export default function App() {
                     </Box>
                   )}
 
-                  {!isMobile &&
+                  {(!isMobile || authorTab === "shopify-changelog") &&
                     authorTab !== "dashboard" &&
                     authorTab !== "overall-snapshot" &&
                     authorTab !== "session-analytics" &&

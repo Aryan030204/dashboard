@@ -35,6 +35,7 @@
     { "source": "/pnl/(.*)", "destination": "/" },
     { "source": "/ads", "destination": "/" },
     { "source": "/marketplace-history", "destination": "/" },
+    { "source": "/shopify-changelog", "destination": "/" },
     { "source": "/tier-wise", "destination": "/" },
     { "source": "/settings", "destination": "/" }
   ],

@@ -3,6 +3,38 @@
   "intervalSeconds": 30,
   "rules": [
     {
+      "uid": "prod-shopify-changelog-publish-failures",
+      "title": "ShopifyChangelogPublishFailures",
+      "expr": "sum(increase(shopify_changelog_webhooks_total{outcome=\"kafka_publish\"}[5m])) > 0",
+      "for": "5m",
+      "severity": "critical",
+      "summary": "Shopify webhook publishing is failing"
+    },
+    {
+      "uid": "prod-shopify-changelog-backlog",
+      "title": "ShopifyChangelogBacklog",
+      "expr": "shopify_changelog_oldest_unprocessed_seconds > 900",
+      "for": "5m",
+      "severity": "warning",
+      "summary": "Shopify changelog has deliveries older than 15 minutes"
+    },
+    {
+      "uid": "prod-shopify-changelog-parked",
+      "title": "ShopifyChangelogParked",
+      "expr": "shopify_changelog_parked_pending > 0",
+      "for": "1m",
+      "severity": "warning",
+      "summary": "Shopify changelog has parked deliveries"
+    },
+    {
+      "uid": "prod-shopify-changelog-reconciliation-stale",
+      "title": "ShopifyChangelogReconciliationStale",
+      "expr": "shopify_changelog_reconciliation_age_seconds{job=\"theme_manifest\"} > 43200 or shopify_changelog_reconciliation_age_seconds{job=\"product_incremental\"} > 172800",
+      "for": "5m",
+      "severity": "warning",
+      "summary": "Shopify changelog reconciliation is overdue"
+    },
+    {
       "uid": "prod-service-down-critical",
       "title": "ServiceDownCritical",
       "expr": "up{job=~\"auth-service|analytics-service|alerts-service|events-service|tenant-router|sessions-service|api-gateway\"} == bool 0",

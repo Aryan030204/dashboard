@@ -37,6 +37,11 @@ test("kafka topic changes re-run the topic job only; the broker is left alone", 
   assert.deepEqual(servicesForChanges(["kafka-service/topics.conf"]), ["kafka-init"]);
 });
 
+test("Shopify contract changes rebuild the publisher and worker", () => {
+  assert.deepEqual(servicesForChanges(["events-service/contracts/shopify-change-v1.js"]), ["changelog-worker", "events-service"]);
+  assert.deepEqual(servicesForChanges(["changelog-worker/src/worker.js"]), ["changelog-worker"]);
+});
+
 test("health monitor changes are skipped when HEALTH_MONITOR is off", () => {
   assert.deepEqual(servicesForChanges(["health-monitor-service/src/app.js"]), ["health-monitor-service"]);
   assert.deepEqual(servicesForChanges(["health-monitor-service/src/app.js"], { healthMonitor: false }), []);

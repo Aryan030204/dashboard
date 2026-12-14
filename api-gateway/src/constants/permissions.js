@@ -57,6 +57,7 @@ const ALL_PERMISSIONS = Object.freeze([
   "pnl_panel",
   "ads_panel",
   "marketplace_panel",
+  "shopify_changelog_view",
   "tier_wise_panel",
 ]);
 

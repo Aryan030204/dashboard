@@ -23,6 +23,7 @@ const BASELINE = [
     ["pnl", "P&L", "Wallet"],
     ["ads", "Ads", "Megaphone"],
     ["marketplace-history", "Marketplace history", "Tags"],
+    ["shopify-changelog", "Shopify Changelog", "Store"],
     ["tier-wise", "Tier-Wise Data", "MapPin"],
   ] },
   { group: "performance-ops", title: "Performance & Ops", items: [
@@ -75,6 +76,7 @@ test("items, order, labels and icons per bucket", () => {
 const FIXTURES = {
   author: null,
   dashboardOnly: ["dashboard"],
+  changelogOnly: ["shopify-changelog"],
   partialViewer: ["overall-snapshot", "dashboard", "daily-funnel", "bundles", "ads"],
   withAdminGroupItems: ["dashboard", "session-analytics", "health-monitor"],
   everythingNonAuthorCanSee: ["overall-snapshot", "dashboard", "session-analytics", "daily-funnel", "intent-funnel", "requests", "bundles", "inventory", "web-vitals", "pnl", "ads", "health-monitor", "weekly-reports", "ndd-sla", "settings"],

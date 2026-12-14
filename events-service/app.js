@@ -6,6 +6,9 @@ const helmet = require("helmet");
 const mongoose = require("mongoose");
 
 const logger = require("./utils/logger");
+const { PATH: SHOPIFY_PATH, createWebhookHandler } = require("./routes/shopifyWebhooks");
+const { createShopLookup } = require("./services/shopifyTenantClient");
+const { createKafkaPublisher, readKafkaConfig } = require("./services/intent/kafkaProducer");
 const {
   initObservability,
   sentryErrorMiddleware,
@@ -28,6 +31,31 @@ const {
 const app = express();
 app.use(helmet());
 app.use(cors({ origin: true, credentials: true }));
+const positive = (value, fallback) => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : fallback;
+const shopifyEnabled = process.env.SHOPIFY_CHANGELOG_ENABLED === "true";
+const shopifyPublisher = shopifyEnabled ? createKafkaPublisher({
+  config: {
+    ...readKafkaConfig(), clientId: "shopify-webhooks",
+    sendTimeoutMs: positive(process.env.SHOPIFY_KAFKA_SEND_MS, 2000),
+    maxInFlight: positive(process.env.SHOPIFY_KAFKA_INFLIGHT, 32), connectWaitMs: 100,
+  },
+  logger,
+}) : null;
+const recordShopifyWebhook = require("./observability").recordShopifyWebhook;
+app.post(SHOPIFY_PATH, createWebhookHandler({
+  publisher: shopifyPublisher,
+  resolveShop: createShopLookup({
+    base: process.env.TENANT_ROUTER_INTERNAL_URL || "http://tenant-router:3004",
+    key: process.env.CHANGELOG_LOOKUP_KEY || "",
+  }),
+  secrets: shopifyEnabled ? [process.env.SHOPIFY_WEBHOOK_SECRET, process.env.SHOPIFY_WEBHOOK_PREVIOUS_SECRET].filter(Boolean) : [],
+  bodyLimit: positive(process.env.SHOPIFY_WEBHOOK_MAX_BYTES, 2 * 1024 * 1024),
+  readMs: positive(process.env.SHOPIFY_WEBHOOK_READ_MS, 1000),
+  deadlineMs: Math.min(4500, positive(process.env.SHOPIFY_WEBHOOK_DEADLINE_MS, 4000)),
+  lookupMs: positive(process.env.SHOPIFY_LOOKUP_MS, 800),
+  apiVersion: process.env.SHOPIFY_WEBHOOK_API_VERSION || "2026-10",
+  record: recordShopifyWebhook,
+}));
 app.use(express.json());
 initObservability(app);
 app.use(createHealthMonitorReporter({
@@ -296,7 +324,6 @@ app.post("/inventory", requirePipelineKey, async (req, res) => {
 // Web-pixel intent events go to POST /custom-events (Kafka); the legacy CI / RS events stay on POST /track (Mongo).
 // See routes/trackRoutes.js.
 const { mountTrackRoutes } = require("./routes/trackRoutes");
-const { createKafkaPublisher } = require("./services/intent/kafkaProducer");
 const { createBrandAllowlist } = require("./services/intent/brandAllowlist");
 
 // A bad allow-list must not take the alert features down with it: log loudly and let
@@ -392,6 +419,7 @@ function startInventoryCacheSchedule() {
 // Listens before Mongo is connected: /custom-events (Kafka) and /inventory (Redis) do not need it, and a slow or
 // unreachable Mongo must not leave the container unhealthy.
 function start() {
+  shopifyPublisher?.start();
   kafkaPublisher.start(); // non-blocking; /custom-events answers 503 until Kafka connects
   const port = Number(process.env.PORT || 5006);
   app.listen(port, () => {
@@ -414,7 +442,7 @@ function start() {
 
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.once(signal, () => {
-    kafkaPublisher.shutdown().finally(() => process.exit(0));
+    Promise.allSettled([kafkaPublisher.shutdown(), shopifyPublisher?.shutdown()]).finally(() => process.exit(0));
   });
 }
 

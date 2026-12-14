@@ -12,6 +12,8 @@ const {
 const app = express();
 
 app.use(express.json());
+// The projection can return a token. Mount ahead of generic request evidence.
+app.use("/internal/shopify-changelog", require("./routes/shopifyChangelog.routes").buildShopifyChangelogRouter());
 initObservability(app);
 app.use(createHealthMonitorReporter({
   serviceName: "tenant-router",

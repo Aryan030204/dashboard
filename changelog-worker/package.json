@@ -1,0 +1,7 @@
+{
+  "name": "shopify-changelog-worker",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "start": "node src/worker.js", "test": "node --test test/*.test.js" },
+  "dependencies": { "kafkajs": "^2.2.4", "mysql2": "^3.22.0", "prom-client": "^15.1.3" }
+}

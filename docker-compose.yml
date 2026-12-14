@@ -135,6 +135,32 @@ services:
       retries: 5
       start_period: 15s
 
+  changelog-worker:
+    build:
+      context: ./changelog-worker
+      additional_contexts:
+        shopify_contract: ./events-service/contracts
+    env_file:
+      - .env
+      - path: ./changelog-worker/.env
+        required: false
+    environment:
+      CHANGELOG_PORT: 4060
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    mem_limit: ${CHANGELOG_WORKER_MEM_LIMIT:-256m}
+    stop_grace_period: ${CHANGELOG_STOP_GRACE:-40s}
+    restart: unless-stopped
+    networks:
+      - saas-net
+      - pipeline-net
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4060/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+
   merchant-requests-service:
     container_name: merchant-requests-service-main
     build:

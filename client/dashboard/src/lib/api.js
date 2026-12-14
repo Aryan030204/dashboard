@@ -2530,6 +2530,12 @@ export async function triggerAdsSync({ brand_key }) {
 }
 
 // ---------------- Marketplace history ----------------
+export async function getShopifyChangelog({ brandKey, resourceType, from, to, cursor, limit, signal } = {}) {
+  return doGet("/shopify/changelog", {
+    brand_key: normalizeBrandKey(brandKey), resource_type: resourceType, from, to, cursor, limit,
+  }, { signal });
+}
+
 export async function getMarketplaceOverview({ brandKey, start, end, range, pincode, signal } = {}) {
   return doGet("/marketplace/overview", { brand_key: normalizeBrandKey(brandKey), start, end, range, pincode }, { signal });
 }

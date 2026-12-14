@@ -3,10 +3,14 @@ const axios = require('axios');
 const FormData = require('form-data');
 const { createApiKeyAuthMiddleware } = require('../../shared/middleware/apiKeyAuth');
 const logger = require('../../shared/utils/logger');
+const { createChangelogController } = require('./changelogController');
+const { requireChangelogPrincipal } = require('../../shared/middleware/identityEdge');
 
 function buildShopifyRouter(sequelize) {
   const router = express.Router();
   const apiKeyAuth = createApiKeyAuthMiddleware(sequelize, ['upload:files']);
+
+  router.get('/changelog', requireChangelogPrincipal(), createChangelogController());
 
   router.post('/upload-file', apiKeyAuth, async (req, res) => {
     const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

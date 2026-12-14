@@ -2,6 +2,38 @@ groups:
   - name: production-core-critical
     interval: 30s
     rules:
+      - alert: ShopifyChangelogPublishFailures
+        expr: sum(increase(shopify_changelog_webhooks_total{outcome="kafka_publish"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Shopify webhook publishing is failing"
+
+      - alert: ShopifyChangelogBacklog
+        expr: shopify_changelog_oldest_unprocessed_seconds > 900
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Shopify changelog has deliveries older than 15 minutes"
+
+      - alert: ShopifyChangelogParked
+        expr: shopify_changelog_parked_pending > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Shopify changelog has parked deliveries"
+
+      - alert: ShopifyChangelogReconciliationStale
+        expr: shopify_changelog_reconciliation_age_seconds{job="theme_manifest"} > 43200 or shopify_changelog_reconciliation_age_seconds{job="product_incremental"} > 172800
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Shopify changelog reconciliation is overdue"
+
       - alert: ServiceDownCritical
         expr: up{job=~"auth-service|analytics-service|alerts-service|events-service|tenant-router|sessions-service|api-gateway"} == 0
         for: 2m

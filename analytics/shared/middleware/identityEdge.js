@@ -187,6 +187,39 @@ function requireAnyPermission(permissions) {
   };
 }
 
+function requireChangelogPrincipal({ secret = process.env.GATEWAY_SHARED_SECRET, now = Date.now } = {}) {
+  return (req, res, next) => {
+    const context = req.headers["x-changelog-context"];
+    const signature = req.headers["x-changelog-signature"];
+    delete req.headers["x-changelog-context"];
+    delete req.headers["x-changelog-signature"];
+    const unauthorized = () => res.status(401).json({ error: "Unauthorized" });
+    if (!secret || typeof context !== "string" || context.length > 8192 || !/^[a-z0-9+/]+={0,2}$/i.test(context) ||
+        typeof signature !== "string" || !/^[a-f0-9]{64}$/i.test(signature)) return unauthorized();
+
+    const expected = crypto.createHmac("sha256", secret).update("shopify-changelog-v1." + context).digest();
+    if (!crypto.timingSafeEqual(expected, Buffer.from(signature, "hex"))) return unauthorized();
+    let claims;
+    try {
+      claims = JSON.parse(Buffer.from(context, "base64").toString("utf8"));
+    } catch {
+      return unauthorized();
+    }
+    if (!Array.isArray(claims) || claims.length !== 6) return unauthorized();
+    const [userId, brandKey, role, permissions, ts, activeMembership] = claims;
+    if (typeof userId !== "string" || !userId.trim() || typeof brandKey !== "string" ||
+        !/^[A-Z0-9][A-Z0-9_.-]{0,63}$/.test(brandKey) || typeof role !== "string" || !role ||
+        typeof permissions !== "string" || typeof ts !== "string" || !/^\d{1,12}$/.test(ts) ||
+        Math.abs(now() - Number(ts) * 1000) > MAX_SKEW_MS || typeof activeMembership !== "boolean") return unauthorized();
+    const grants = permissions.split(",");
+    if (!isElevatedRole(role) && (!activeMembership || !grants.some((grant) => grant === "all" || grant === "shopify_changelog_view"))) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+    req.user = { id: userId, brandKey };
+    return next();
+  };
+}
+
 module.exports = {
   verifyGatewaySignature,
   buildPrincipalFromHeaders,
@@ -194,4 +227,5 @@ module.exports = {
   requireTrustedAuthor,
   requirePermission,
   requireAnyPermission,
+  requireChangelogPrincipal,
 };

@@ -225,6 +225,15 @@ function _M.authenticate()
     -- 6. Resolve Brand Context
     local args = ngx.req.get_uri_args() or {}
     local requested_brand = args["brand_key"]
+    local is_changelog = ngx.var.uri:lower():match("^/analytics/shopify/changelog/?$")
+    if is_changelog and requested_brand ~= nil and (
+        type(requested_brand) ~= "string" or #requested_brand > 64 or
+        not requested_brand:match("^[A-Za-z0-9][A-Za-z0-9_.%-]*$")
+    ) then
+        ngx.status = 400
+        ngx.say(cjson.encode({error = "Invalid brand"}))
+        ngx.exit(400)
+    end
     local header_brand = ngx.req.get_headers()["x-brand-id"]
     local target_brand_id = nil
 
@@ -286,12 +295,14 @@ function _M.authenticate()
     
     -- 8.1 Inject Permissions for target brand
     local permissions = {}
+    local has_active_membership = false
     if is_elevated_role(role) then
         permissions = {"all"}
     elseif claims.memberships then
         for _, m in ipairs(claims.memberships) do
             if tostring(m.brand_id):upper() == target_brand_id then
                 permissions = m.permissions or {}
+                has_active_membership = true
                 break
             end
         end
@@ -319,6 +330,17 @@ function _M.authenticate()
         local sig = hm:final(payload, true) -- hex-encoded
         ngx.req.set_header("x-gw-ts", ts)
         ngx.req.set_header("x-gw-sig", sig)
+
+        -- Changelog verifies this separate principal, including the selected brand's grants.
+        if is_changelog then
+            local context = ngx.encode_base64(cjson.encode({
+                tostring(claims.sub or ""), target_brand_id, role,
+                table.concat(permissions, ","), ts, has_active_membership
+            }))
+            local scoped_hmac = hmac:new(gw_secret, hmac.ALGOS.SHA256)
+            ngx.req.set_header("x-changelog-context", context)
+            ngx.req.set_header("x-changelog-signature", scoped_hmac:final("shopify-changelog-v1." .. context, true))
+        end
     end
 
     ngx.req.clear_header("Authorization")

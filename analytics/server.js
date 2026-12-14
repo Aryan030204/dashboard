@@ -12,6 +12,7 @@ const { init, sequelize } = require('./app');
 const { closeAll: closeBrandConnections } = require('./shared/db/brandConnectionManager');
 const logger = require('./shared/utils/logger');
 const { captureError } = require('./observability');
+const { closeChangelogPool } = require('./modules/shopify/changelogRepository');
 
 let server = null;
 
@@ -28,6 +29,7 @@ async function gracefulShutdown(signal) {
   try {
     // Close all brand database connection pools
     await closeBrandConnections();
+    await closeChangelogPool();
 
     // Close main database connection pool
     await sequelize.close();

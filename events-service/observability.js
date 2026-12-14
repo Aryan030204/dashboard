@@ -19,6 +19,12 @@ const METRICS_AUTH_TOKEN = process.env.METRICS_AUTH_TOKEN || "";
 
 let sentryEnabled = false;
 let httpRequests = null;
+let shopifyWebhooks = null;
+
+function recordShopifyWebhook(outcome) {
+  shopifyWebhooks?.labels(outcome).inc();
+  if (outcome !== "accepted") console.info(JSON.stringify({ component: "shopify-webhook", outcome }));
+}
 let httpDuration = null;
 let appErrors = null;
 let fcmSendTotal = null;
@@ -34,7 +40,11 @@ let redisConnectionErrorsTotal = null;
 
 function scrubEvent(event) {
   const headers = event?.request?.headers;
+  if (event?.request?.url?.includes("/webhooks/shopify")) delete event.request.data;
   if (headers) {
+    for (const name of Object.keys(headers)) {
+      if (["x-shopify-hmac-sha256", "x-changelog-key"].includes(name.toLowerCase())) delete headers[name];
+    }
     delete headers.authorization;
     delete headers.Authorization;
     delete headers.cookie;
@@ -60,6 +70,11 @@ function initSentry() {
 function initMetrics() {
   if (!promClient || !METRICS_ENABLED || httpRequests) return;
   promClient.collectDefaultMetrics({ labels: { service: SERVICE_NAME } });
+  shopifyWebhooks = new promClient.Counter({
+    name: "shopify_changelog_webhooks_total",
+    help: "Shopify webhook outcomes, including authenticated deliveries acknowledged by Kafka",
+    labelNames: ["outcome"],
+  });
   httpRequests = new promClient.Counter({
     name: "http_requests_total",
     help: "Total HTTP requests.",
@@ -256,6 +271,7 @@ function initObservability(app) {
 }
 
 module.exports = {
+  recordShopifyWebhook,
   initObservability,
   sentryErrorMiddleware,
   captureError,

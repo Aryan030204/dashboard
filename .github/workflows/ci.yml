@@ -77,6 +77,35 @@ jobs:
             coverage
           if-no-files-found: warn
 
+  shopify-changelog:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_ROOT_PASSWORD: changelog-ci
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: changelog_ci
+        ports:
+          - 33311:3306
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=4s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm ci --prefix events-service
+      - run: npm ci --prefix tenant-router --omit=dev
+      - run: npm ci --prefix changelog-worker
+      - run: npm ci --prefix analytics --ignore-scripts
+      - run: node --test events-service/test/shopify-webhooks.test.js events-service/test/custom-events.test.js events-service/test/track-kafka.test.js tenant-router/test/shopify-changelog.test.js scripts/changed-services.node.test.js
+      - run: npm test --prefix changelog-worker
+        env:
+          CHANGELOG_TEST_MYSQL: mysql://root:changelog-ci@127.0.0.1:33311/changelog_ci
+      - run: npm run test:unit --prefix analytics -- --runInBand --runTestsByPath tests/unit/routes/shopifyChangelog.test.js
+        env:
+          CHANGELOG_TEST_MYSQL: mysql://root:changelog-ci@127.0.0.1:33311/changelog_ci
+
   frontend:
     name: Frontend quality checks
     runs-on: ubuntu-latest
@@ -116,6 +145,10 @@ jobs:
       - name: Install frontend dependencies
         if: steps.mode.outputs.mode != 'skip'
         run: npm ci
+
+      - name: Shopify changelog frontend checks
+        if: steps.mode.outputs.mode != 'skip'
+        run: node --test src/pages/ShopifyChangelog/changelogFormat.node.test.js src/config/navigation.parity.node.test.js src/lib/permissionCatalog.node.test.js
 
       - name: Frontend fast checks (feature)
         if: steps.mode.outputs.mode == 'feature'
