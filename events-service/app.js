@@ -6,7 +6,7 @@ const helmet = require("helmet");
 const mongoose = require("mongoose");
 
 const logger = require("./utils/logger");
-const { PATH: SHOPIFY_PATH, createWebhookHandler } = require("./routes/shopifyWebhooks");
+const { PATH: SHOPIFY_PATH, createWebhookHandler, parseShopSecrets } = require("./routes/shopifyWebhooks");
 const { createShopLookup } = require("./services/shopifyTenantClient");
 const { createKafkaPublisher, readKafkaConfig } = require("./services/intent/kafkaProducer");
 const {
@@ -49,6 +49,7 @@ app.post(SHOPIFY_PATH, createWebhookHandler({
     key: process.env.CHANGELOG_LOOKUP_KEY || "",
   }),
   secrets: shopifyEnabled ? [process.env.SHOPIFY_WEBHOOK_SECRET, process.env.SHOPIFY_WEBHOOK_PREVIOUS_SECRET].filter(Boolean) : [],
+  shopSecrets: parseShopSecrets(shopifyEnabled ? process.env.SHOPIFY_WEBHOOK_SECRETS : ""),
   bodyLimit: positive(process.env.SHOPIFY_WEBHOOK_MAX_BYTES, 2 * 1024 * 1024),
   readMs: positive(process.env.SHOPIFY_WEBHOOK_READ_MS, 1000),
   deadlineMs: Math.min(4500, positive(process.env.SHOPIFY_WEBHOOK_DEADLINE_MS, 4000)),

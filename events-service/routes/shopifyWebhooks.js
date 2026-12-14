@@ -17,6 +17,28 @@ function verified(bytes, signature, secrets) {
   return secrets.map((secret) => timingSafeEqual(createHmac("sha256", secret).update(bytes).digest(), presented)).includes(true);
 }
 
+// Each store's custom app signs with its own secret. The setting is a JSON object of shop domain to secret,
+// or to [current, previous] while a secret is being rotated. Secret values are never logged.
+function parseShopSecrets(raw, warn = console.warn) {
+  const result = new Map();
+  if (!String(raw || "").trim()) return result;
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch { parsed = null; }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    warn("SHOPIFY_WEBHOOK_SECRETS is not a JSON object; no per-store secrets loaded");
+    return result;
+  }
+  let ignored = 0;
+  for (const [domain, value] of Object.entries(parsed)) {
+    const shop = normalizeShop(domain.trim());
+    const list = [value].flat().filter((secret) => typeof secret === "string" && secret.trim()).map((secret) => secret.trim());
+    if (shop && list.length) result.set(shop, list);
+    else ignored++;
+  }
+  if (ignored) warn("SHOPIFY_WEBHOOK_SECRETS entries ignored (invalid shop domain or empty secret): " + ignored);
+  return result;
+}
+
 function parsePayload(bytes) {
   const text = decoder.decode(bytes);
   const parsed = JSON.parse(text);
@@ -26,7 +48,7 @@ function parsePayload(bytes) {
     (token) => token.startsWith('"') ? token : JSON.stringify(token)));
 }
 
-function createWebhookHandler({ publisher, resolveShop, secrets, bodyLimit, readMs, deadlineMs, lookupMs, apiVersion, record }) {
+function createWebhookHandler({ publisher, resolveShop, secrets, shopSecrets = new Map(), bodyLimit, readMs, deadlineMs, lookupMs, apiVersion, record }) {
   // Comma-separated so an API version upgrade can accept the old and new values together.
   const apiVersions = new Set(String(apiVersion).split(",").map((value) => value.trim()).filter(Boolean));
   return async function shopifyWebhook(req, res) {
@@ -40,7 +62,7 @@ function createWebhookHandler({ publisher, resolveShop, secrets, bodyLimit, read
     const timer = setTimeout(() => send(503, "deadline"), deadlineMs);
     const bodyTimer = setTimeout(() => send(503, "body_timeout"), readMs);
     try {
-      if (!secrets.length) return send(503, "disabled");
+      if (!secrets.length && !shopSecrets.size) return send(503, "disabled");
       if (!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] || "") ||
           !/^(?:identity)?$/i.test(req.headers["content-encoding"] || "")) return send(415, "content_type");
       if (Number(req.headers["content-length"]) > bodyLimit) return send(413, "oversize");
@@ -60,9 +82,10 @@ function createWebhookHandler({ publisher, resolveShop, secrets, bodyLimit, read
       const bytes = Buffer.concat(chunks);
       let envelope;
       try {
-        if (!verified(bytes, readHeader(req, "x-shopify-hmac-sha256"), secrets)) return send(401, "hmac");
-        const topic = readHeader(req, "x-shopify-topic");
         const shop = normalizeShop(readHeader(req, "x-shopify-shop-domain"));
+        // The shop header only picks the key; the signature must still match that store's own secret.
+        if (!verified(bytes, readHeader(req, "x-shopify-hmac-sha256"), shopSecrets.get(shop) || secrets)) return send(401, "hmac");
+        const topic = readHeader(req, "x-shopify-topic");
         const version = readHeader(req, "x-shopify-api-version");
         if (!shop || !topics.includes(topic) || !apiVersions.has(version)) return send(400, "headers");
         const payload = parsePayload(bytes);
@@ -109,4 +132,4 @@ function createWebhookHandler({ publisher, resolveShop, secrets, bodyLimit, read
   };
 }
 
-module.exports = { PATH, createWebhookHandler };
+module.exports = { PATH, createWebhookHandler, parseShopSecrets };
