@@ -8,6 +8,7 @@ const { createShopifyClient } = require("./shopifyClient");
 const { createProcessor } = require("./processor");
 const { createBatchHandler } = require("./consumer");
 const { createScheduler } = require("./scheduler");
+const { onboardRemaining } = require("./startupOnboarding");
 const { instrument, registerHealth } = require("./observability");
 
 async function start(settings = config()) {
@@ -15,7 +16,7 @@ async function start(settings = config()) {
   const stop = new AbortController();
   let ready = false;
   const server = http.createServer((req, res) => {
-    if (req.url === "/health") return res.end("ok");
+    if (req.url === "/health") return res.end(settings.enabled ? "ok" : "disabled");
     if (req.url === "/ready") {
       res.statusCode = ready ? 200 : 503;
       return res.end(ready ? "ready" : "unavailable");
@@ -31,6 +32,7 @@ async function start(settings = config()) {
     res.end();
   });
   if (!settings.enabled) {
+    console.warn("Changelog worker is disabled (SHOPIFY_CHANGELOG_WORKER_ENABLED is not true); no changes are processed");
     server.listen(settings.port);
     for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => server.close());
     return;
@@ -40,7 +42,7 @@ async function start(settings = config()) {
   }
 
   const pool = mysql.createPool(settings.db);
-  const repo = createRepo(pool);
+  const repo = createRepo(pool, { retentionDays: settings.retentionDays });
   const kafka = new Kafka({ clientId: "shopify-changelog-worker", brokers: settings.brokers, logLevel: logLevel.NOTHING });
   const consumer = kafka.consumer({ groupId: settings.groupId, allowAutoTopicCreation: false });
   const admin = kafka.admin();
@@ -69,6 +71,31 @@ async function start(settings = config()) {
   });
   server.listen(settings.port);
   void registerHealth(settings);
+  const onboardingTask = (async () => {
+    for (let attempt = 1; attempt <= 3 && !stop.signal.aborted; attempt++) {
+      try {
+        const { onboarded, skipped, retryableFailure } = await onboardRemaining(settings, repo, client, stop.signal);
+        if (stop.signal.aborted) return;
+        console.info("Changelog startup onboarding", { onboarded, skipped });
+        if (!retryableFailure) break;
+      } catch {
+        if (stop.signal.aborted) return;
+        console.warn("Changelog startup onboarding scan failed", { attempt });
+      }
+      if (attempt < 3) await wait(settings.pollMs);
+    }
+    // Pick up stores added after startup without a restart.
+    while (!stop.signal.aborted) {
+      await wait(settings.onboardMs);
+      if (stop.signal.aborted) return;
+      try {
+        const { onboarded, skipped } = await onboardRemaining(settings, repo, client, stop.signal);
+        if (onboarded) console.info("Changelog periodic onboarding", { onboarded, skipped });
+      } catch {
+        if (!stop.signal.aborted) console.warn("Changelog periodic onboarding scan failed");
+      }
+    }
+  })();
   schedulerTask = (async () => {
     while (!stop.signal.aborted) {
       try {
@@ -100,11 +127,11 @@ async function start(settings = config()) {
     ready = false;
     const hard = setTimeout(() => process.exit(1), settings.shutdownMs);
     try {
-      await Promise.allSettled([consumer.stop(), schedulerTask]);
+      await Promise.allSettled([consumer.stop(), schedulerTask, onboardingTask]);
       await Promise.allSettled([consumer.disconnect(), admin.disconnect(), pool.end(), new Promise((resolve) => server.close(resolve))]);
     } finally { clearTimeout(hard); }
   }
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => { void shutdown(); });
 }
-if (require.main === module) start().catch(() => { console.error("Changelog worker startup failed"); process.exit(1); });
+if (require.main === module) start().catch((error) => { console.error("Changelog worker startup failed:", error.code || "", error.message); process.exit(1); });
 module.exports = { start };

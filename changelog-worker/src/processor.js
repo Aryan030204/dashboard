@@ -3,6 +3,12 @@ const { listThemes, readTheme } = require("./themes");
 const { ShopifyError } = require("./shopifyClient");
 const { Conflict, sqlTime } = require("./repo");
 
+// Errors caused by the data itself: retrying forever would only block the partition.
+const dataErrorCodes = new Set(["ER_DATA_TOO_LONG", "ER_TRUNCATED_WRONG_VALUE", "ER_WARN_DATA_OUT_OF_RANGE",
+  "ER_INVALID_JSON_TEXT", "ER_CHECK_CONSTRAINT_VIOLATED", "ER_NET_PACKET_TOO_LARGE", "ER_BAD_NULL_ERROR"]);
+const isDataError = (error) => error instanceof TypeError || error instanceof RangeError ||
+  error instanceof SyntaxError || dataErrorCodes.has(error?.code);
+
 function createProcessor(repo, shopify, record = () => {}) {
   const api = (shop, background = false) => (operation, query, variables) => shopify.graphql(shop, operation, query, variables, background);
 
@@ -97,10 +103,12 @@ function createProcessor(repo, shopify, record = () => {}) {
         silent: Boolean(options.baselineStarted && sqlTime(event.source_at || event.received_at) < options.baselineStarted) });
       record(result.changes ? "diff" : "noop", event, result.changes || 1);
     } catch (error) {
-      if (!(error instanceof ShopifyError)) throw error;
+      const shopifyError = error instanceof ShopifyError;
+      if (!shopifyError && !isDataError(error)) throw error;
       tries++;
-      const terminal = !error.retryable || tries >= options.maxAttempts;
-      await repo.saveFailure(event, coords, tries, error.code, terminal);
+      const terminal = (shopifyError && !error.retryable) || tries >= options.maxAttempts;
+      if (!shopifyError) console.warn("Changelog delivery processing error", { delivery: event.delivery_id, name: error.name, code: error.code });
+      await repo.saveFailure(event, coords, tries, shopifyError ? error.code : "processing_error", terminal);
       if (terminal) { record("parked", event, 1); return; }
       error.attempts = tries;
       throw error;

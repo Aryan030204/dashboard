@@ -23,7 +23,7 @@ class Conflict extends Error {
   constructor() { super("revision_conflict"); this.code = "revision_conflict"; }
 }
 
-function createRepo(pool) {
+function createRepo(pool, { retentionDays = 0 } = {}) {
   const query = async (sql, args = [], conn = pool) => (await conn.execute(sql, args))[0];
   async function one(sql, args, conn) { return (await query(sql, args, conn))[0] || null; }
   async function tx(run) {
@@ -119,6 +119,15 @@ function createRepo(pool) {
     const context = {};
     if (typeof name === "string" && name.trim()) context.name = name.slice(0, 255);
     if (write.type === "product" && /^[A-Z]{3}$/.test(label?.currency || "")) context.currency = label.currency;
+    if (write.type === "product") {
+      const variants = {};
+      for (const { path: [root, id] } of changes) {
+        if (root !== "variants" || !id) continue;
+        const title = (state?.variants?.[id] ?? before?.variants?.[id])?.title;
+        if (typeof title === "string" && title.trim()) variants[id] = title.slice(0, 255);
+      }
+      if (Object.keys(variants).length) context.variants = variants;
+    }
     const details = { changes, context, ...(write.related ? { related_roles: write.related } : {}) };
     await query("INSERT INTO " + C + " (tenant_id,shop_domain,resource_type,resource_id,change_type,source,source_at,observed_at,delivery_id,diff_json)" +
       " VALUES (?,?,?,?,?,?,?," + utc + ",?,?)",
@@ -167,8 +176,14 @@ function createRepo(pool) {
   }
 
   async function onboard(shop) {
-    await query("INSERT INTO " + J + " (tenant_id,shop_domain,sync_kind,status,baseline_started_at,next_run_at,updated_at) " +
-      "VALUES (?,?,'baseline','baselining'," + utc + ",NULL," + utc + ")", shopKey(shop));
+    try {
+      await query("INSERT INTO " + J + " (tenant_id,shop_domain,sync_kind,status,baseline_started_at,next_run_at,updated_at) " +
+        "VALUES (?,?,'baseline','baselining'," + utc + ",NULL," + utc + ")", shopKey(shop));
+      return true;
+    } catch (error) {
+      if (error.code === "ER_DUP_ENTRY") return false;
+      throw error;
+    }
   }
   async function activate(shop) {
     return query("UPDATE " + J + " SET next_run_at=" + utc +
@@ -226,8 +241,9 @@ function createRepo(pool) {
     return tx(async (conn) => {
       const row = await job(lease, "baseline", conn);
       assertLease(row, lease);
+      // Parked deliveries wait for an operator; they must not hold the whole store back.
       const open = await one("SELECT delivery_id FROM " + D + " WHERE " + scope +
-        " AND status IN ('deferred','retrying','parked','replay_ready') LIMIT 1", shopKey(lease), conn);
+        " AND status IN ('deferred','retrying','replay_ready') LIMIT 1", shopKey(lease), conn);
       if (open) return false;
       await query("UPDATE " + J + " SET status='ready',next_run_at=NULL,lease_until=NULL,last_success_at=" + utc + " WHERE " + jobKey,
         [...shopKey(lease), "baseline"], conn);
@@ -246,7 +262,9 @@ function createRepo(pool) {
     return row && { ...row, event: parse(row.replay_json) };
   }
   async function replayPending() {
-    const row = await one("SELECT * FROM " + D + " WHERE status='replay_ready' ORDER BY status_changed_at LIMIT 1");
+    // Skip shops whose baseline cannot process a replay yet, so they do not block other shops.
+    const row = await one("SELECT d.* FROM " + D + " d JOIN " + J + " b ON b.tenant_id=d.tenant_id AND b.shop_domain=d.shop_domain " +
+      "AND b.sync_kind='baseline' AND b.status IN ('catching_up','ready') WHERE d.status='replay_ready' ORDER BY d.status_changed_at LIMIT 1");
     return row && { ...row, event: parse(row.replay_json) };
   }
   async function replay(shop, delivery) {
@@ -271,7 +289,15 @@ function createRepo(pool) {
         utc + ")) AS age FROM " + J + " GROUP BY sync_kind,status"),
     ]);
   }
-  const prune = () => query("DELETE FROM " + D + " WHERE status='processed' AND status_changed_at < " + utc + " - INTERVAL 30 DAY LIMIT 500");
+  async function prune() {
+    await query("DELETE FROM " + D + " WHERE status='processed' AND status_changed_at < " + utc + " - INTERVAL 30 DAY LIMIT 500");
+    // History is kept forever unless a retention period is configured.
+    if (!Number.isSafeInteger(retentionDays) || retentionDays < 1) return;
+    for (let batch = 0; batch < 20; batch++) {
+      const { affectedRows } = await query("DELETE FROM " + C + " WHERE observed_at < " + utc + " - INTERVAL " + retentionDays + " DAY LIMIT 500");
+      if (affectedRows < 500) break;
+    }
+  }
   return { admission, saveFailure, snapshot, job, commit, claim, checkpoint, ready, deferred, replayPending, replay, activeProducts,
     onboard, activate, schedule, health, stats, prune, renew };
 }

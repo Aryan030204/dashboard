@@ -27,6 +27,8 @@ function parsePayload(bytes) {
 }
 
 function createWebhookHandler({ publisher, resolveShop, secrets, bodyLimit, readMs, deadlineMs, lookupMs, apiVersion, record }) {
+  // Comma-separated so an API version upgrade can accept the old and new values together.
+  const apiVersions = new Set(String(apiVersion).split(",").map((value) => value.trim()).filter(Boolean));
   return async function shopifyWebhook(req, res) {
     const started = Date.now();
     const receivedAt = new Date(started).toISOString();
@@ -62,7 +64,7 @@ function createWebhookHandler({ publisher, resolveShop, secrets, bodyLimit, read
         const topic = readHeader(req, "x-shopify-topic");
         const shop = normalizeShop(readHeader(req, "x-shopify-shop-domain"));
         const version = readHeader(req, "x-shopify-api-version");
-        if (!shop || !topics.includes(topic) || apiVersion !== version) return send(400, "headers");
+        if (!shop || !topics.includes(topic) || !apiVersions.has(version)) return send(400, "headers");
         const payload = parsePayload(bytes);
         const type = topic.startsWith("products/") ? "product" : "theme";
         const gid = payload.admin_graphql_api_id == null ? null : resourceId(payload.admin_graphql_api_id, type);

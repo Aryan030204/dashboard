@@ -36,7 +36,12 @@ function config(env = process.env) {
     overlapMs: positive("CHANGELOG_SYNC_OVERLAP_MS", 900000),
     syncLagMs: positive("CHANGELOG_SYNC_LAG_MS", 120000),
     shutdownMs: positive("CHANGELOG_DRAIN_MS", 30000),
+    onboardMs: positive("CHANGELOG_ONBOARD_MS", 3600000),
+    autoActivate: env.CHANGELOG_AUTO_ACTIVATE !== "false",
+    // 0 keeps history forever.
+    retentionDays: Number(env.CHANGELOG_RETENTION_DAYS || 0),
   };
+  if (!Number.isSafeInteger(result.retentionDays) || result.retentionDays < 0) throw new Error("Invalid setting CHANGELOG_RETENTION_DAYS");
   if (!/^\d{4}-(01|04|07|10)$/.test(result.version)) throw new Error("Invalid Shopify API version");
   return result;
 }

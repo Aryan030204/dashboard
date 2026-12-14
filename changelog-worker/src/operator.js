@@ -17,7 +17,10 @@ async function run([command, tenant, domain, delivery]) {
   const shop = { tenant_id: tenant, shop_domain: domain };
   try {
     await createShopifyClient(settings).authorize(shop);
-    if (command === "onboard") await repo.onboard(shop);
+    if (command === "onboard" && !(await repo.onboard(shop))) {
+      console.log("Changelog baseline already exists");
+      return;
+    }
     if (command === "activate" && !(await repo.activate(shop)).affectedRows) throw new Error("Activation did not match an unstarted baseline");
     if (command === "replay" && !(await repo.replay(shop, delivery)).affectedRows) throw new Error("Replay did not match a parked delivery");
     if (command === "reconcile" && !(await repo.schedule(shop, delivery))) throw new Error("No matching ready reconciliation job");

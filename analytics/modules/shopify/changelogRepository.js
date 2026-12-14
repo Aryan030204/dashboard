@@ -24,10 +24,14 @@ function createChangelogRepository(connection = null) {
 
   async function baseline({ tenantId, shop }) {
     const [rows] = await execute(
-      "SELECT status FROM shopify_changelog_sync_state WHERE tenant_id = ? AND shop_domain = ? AND sync_kind = 'baseline'",
+      "SELECT status, next_run_at, error_code FROM shopify_changelog_sync_state WHERE tenant_id = ? AND shop_domain = ? AND sync_kind = 'baseline'",
       [tenantId, shop],
     );
-    return rows[0]?.status ?? "not_configured";
+    const row = rows[0];
+    if (!row) return "not_configured";
+    // A baseline that gave up keeps its status but has no next run and records why.
+    if (row.status !== "ready" && row.next_run_at === null && row.error_code) return "failed";
+    return row.status;
   }
 
   async function list({ tenantId, shop, type, fromUtc, toUtc, cursor, limit, changeLimit }) {
@@ -45,7 +49,10 @@ function createChangelogRepository(connection = null) {
       "SELECT CAST(c.id AS CHAR) AS id, c.resource_type, c.resource_id, c.change_type, c.observed_at, c.source_at, " +
       "JSON_UNQUOTE(JSON_EXTRACT(c.diff_json, '$.context.name')) AS context_name, " +
       "JSON_UNQUOTE(JSON_EXTRACT(c.diff_json, '$.context.currency')) AS currency, " +
+      "JSON_UNQUOTE(JSON_EXTRACT(c.diff_json, '$.context.backfill')) AS backfill, " +
+      "JSON_UNQUOTE(JSON_EXTRACT(c.diff_json, '$.context.action')) AS backfill_action, " +
       "JSON_EXTRACT(c.diff_json, '$.related_roles') AS related_roles, " +
+      "JSON_EXTRACT(c.diff_json, '$.context.variants') AS variant_names, " +
       "JSON_LENGTH(c.diff_json, '$.changes') AS changes_total, JSON_EXTRACT(c.diff_json, ?) AS changes, " +
       "CASE c.resource_type WHEN 'product' THEN JSON_UNQUOTE(JSON_EXTRACT(s.state_json, '$.title')) " +
       "ELSE JSON_UNQUOTE(JSON_EXTRACT(s.state_json, '$.name')) END AS current_name " +
@@ -55,7 +62,7 @@ function createChangelogRepository(connection = null) {
       "LEFT JOIN shopify_changelog_snapshots s ON s.tenant_id = c.tenant_id AND s.shop_domain = c.shop_domain " +
       "AND s.resource_type = c.resource_type AND s.resource_id = c.resource_id " +
       "ORDER BY c.observed_at DESC, c.id DESC",
-      ["$.changes[0 to " + (changeLimit - 1) + "]", ...values, limit + 1],
+      ["$.changes[0 to " + (changeLimit - 1) + "]", ...values, String(limit + 1)], // MySQL 8 rejects a numeric LIMIT parameter in execute()
     );
     return rows;
   }

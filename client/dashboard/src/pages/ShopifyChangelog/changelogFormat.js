@@ -97,12 +97,17 @@ export function formatValue(value, path, currency) {
 }
 
 export function eventSummary(item) {
-  if (item.changeType === "published") return "Published theme changed";
+  if (item.backfilled) {
+    if (item.backfillAction === "unpublished") return "Shopify recorded an unpublish event";
+    if (item.backfillAction === "status_changed") return "Shopify recorded a status change";
+    return item.changeType === "files_changed" ? "Imported from Shopify file timestamps" : "Imported from Shopify history";
+  }
+  if (item.changeType === "published" && item.resourceType !== "product") return "Published theme changed";
   if (item.changeType === "files_changed") {
     const count = new Set(item.changes.map(({ path }) => path[1]).filter(Boolean)).size;
     return item.changesTotal === item.changes.length && count ? count + (count === 1 ? " file changed" : " files changed") : "File changes observed";
   }
-  if (item.changeType !== "updated") return "";
+  if (item.changeType !== "updated" || !item.changesTotal) return "";
   const labels = [...new Set(item.changes.map(({ path }) => fieldLabel(path, item.resourceType)))];
   if (item.changesTotal <= 2 && labels.length) return labels.join(" and ") + " changed";
   return item.changesTotal + " fields changed";
@@ -116,7 +121,7 @@ export function changeGroups(item) {
     const key = kind ? kind + ":" + id : "";
     if (!groups.has(key)) groups.set(key, {
       key, kind,
-      name: kind === "manifest" ? id : kind === "variants" ? "Variant " + id.split("/").at(-1) :
+      name: kind === "manifest" ? id : kind === "variants" ? "Variant " + (item.variantNames?.[id] || id.split("/").at(-1)) :
         kind === "media" ? "Media " + id.split("/").at(-1) : null,
       changes: [], action: kind ? "Modified" : null, unresolved: false,
     });
@@ -133,5 +138,6 @@ export const stateMessages = {
   baselining: "Shopify changelog is being initialized. Changes will appear here once the initial sync is complete.",
   catching_up: "Shopify changelog is catching up. Changes will appear here once the store is ready.",
   not_configured: "Shopify changelog is not configured for this store.",
+  failed: "The initial Shopify sync for this store stopped with an error. Please contact support.",
   ready: "No Shopify changes in this date range.",
 };

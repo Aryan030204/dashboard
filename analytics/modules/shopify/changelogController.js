@@ -1,9 +1,10 @@
 const { createCipheriv, createDecipheriv, createHash, randomBytes } = require("node:crypto");
 const { normalizeTimezone, getTodayInTimezone, shiftDays } = require("../../shared/utils/date");
+const logger = require("../../shared/utils/logger");
 const { createChangelogRepository } = require("./changelogRepository");
 
 const queryKeys = new Set(["brand_key", "resource_type", "from", "to", "cursor", "limit"]);
-const states = new Set(["ready", "baselining", "catching_up", "not_configured"]);
+const states = new Set(["ready", "baselining", "catching_up", "not_configured", "failed"]);
 const MAX_ID = "18446744073709551615";
 const DAY = 86400000;
 const compactName = (value) => typeof value === "string" && value !== "null" ? value.trim().slice(0, 255) : "";
@@ -104,7 +105,14 @@ function projectItem(row) {
     changes.push(item);
     remaining -= size;
   }
+  const names = json(row.variant_names);
+  const variantNames = {};
+  for (const { path: [root, id] } of changes) {
+    if (root === "variants" && id && compactName(names?.[id])) variantNames[id] = compactName(names[id]);
+  }
   return {
+    ...(Object.keys(variantNames).length ? { variantNames } : {}),
+    ...(row.backfill === "true" ? { backfilled: true, backfillAction: row.backfill_action ?? null } : {}),
     id: row.id, resourceId, resourceType: type, changeType: row.change_type, resourceLabel: label,
     currency: /^[A-Z]{3}$/.test(row.currency || "") ? row.currency : null,
     observedAt: row.observed_at.replace(" ", "T") + "Z",
@@ -154,7 +162,8 @@ function createChangelogController({
       const filters = readFilters(req.query, brand);
       const tenant = await resolveShop(brand);
       if (!tenant) return res.status(403).json({ error: "Forbidden", code: "CHANGELOG_BRAND_UNAVAILABLE" });
-      const storeTimezone = normalizeTimezone(tenant.timezone);
+      // Tenant records may carry a display label such as "(GMT+05:30) Asia/Kolkata".
+      const storeTimezone = normalizeTimezone(String(tenant.timezone || "").replace(/^\(GMT[^)]*\)\s*/i, ""));
       const to = filters.to || getTodayInTimezone(storeTimezone, now());
       const from = filters.from || shiftDays(to, -29);
       if (from > to) throw new RequestError(400, "Invalid date range");
@@ -180,6 +189,7 @@ function createChangelogController({
       return res.json({ state, storeTimezone, items, nextCursor });
     } catch (error) {
       if (error instanceof RequestError) return res.status(error.status).json({ error: error.message });
+      logger.error("[shopify-changelog] read failed", { brand: req.user?.brandKey, code: error.code, message: error.message });
       return res.status(503).json({ error: "Shopify changelog is temporarily unavailable" });
     }
   };

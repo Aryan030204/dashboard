@@ -13,6 +13,8 @@ function due(shop, ms) {
   return at(Date.now() + ms + ms * fraction / 10);
 }
 
+const log = (message, job, details = {}) => console.info("Changelog " + message, { shop: job.shop_domain, ...details });
+
 function createScheduler(repo, processor, settings, record) {
   async function productWrites(job, ids, { baseline = false, catchup = false } = {}) {
     const graphql = processor.api(job, true);
@@ -77,14 +79,18 @@ function createScheduler(repo, processor, settings, record) {
   async function baseline(job, progress) {
     if (job.status === "baselining") {
       if (progress.stage === "themes") {
+        log("baseline: reading themes", job);
         await scan(job, { baseline: true });
+        log("baseline: themes saved, catching up on recent changes", job);
         return repo.checkpoint(job, settings, { status: "catching_up", checkpointJson: { stage: "incremental" }, release: true });
       }
       const next = await productPage(processor.api(job, true), progress.cursor || null, null);
       if (next.cursor && (progress.seen || []).includes(next.cursor)) throw new ShopifyError("repeated_cursor", true);
       await productWrites(job, next.nodes, { baseline: true });
+      const products = (progress.products || 0) + next.nodes.length;
+      log(next.cursor ? "baseline: reading products" : "baseline: all products read", job, { products });
       return repo.checkpoint(job, settings, { release: true, checkpointJson: next.cursor ?
-        { stage: "products", cursor: next.cursor, seen: [...(progress.seen || []).slice(-31), next.cursor] } : { stage: "themes" } });
+        { stage: "products", products, cursor: next.cursor, seen: [...(progress.seen || []).slice(-31), next.cursor] } : { stage: "themes" } });
     }
     if (progress.stage !== "drain") {
       if (Date.now() - settings.syncLagMs <= millis(job.baseline_started_at)) {
@@ -102,6 +108,7 @@ function createScheduler(repo, processor, settings, record) {
     }
     const result = await repo.ready(job, { product_incremental: due(job, settings.incrementalMs),
       product_ids: due(job, settings.inventoryMs), theme_manifest: due(job, settings.scanMs) });
+    log(result ? "store is ready" : "store is waiting for pending webhook deliveries", job);
     if (!result) await repo.checkpoint(job, settings, { checkpointJson: progress, next: at(Date.now() + 60000), release: true });
   }
 
@@ -139,8 +146,9 @@ function createScheduler(repo, processor, settings, record) {
     await repo.checkpoint(job, settings, { next: due(job, settings.inventoryMs), success: true, release: true });
   }
 
+  let replayAfter = 0;
   async function tick() {
-    const replay = await repo.replayPending();
+    const replay = Date.now() < replayAfter ? null : await repo.replayPending();
     if (replay?.event) {
       const phase = await repo.job(replay, "baseline");
       if (phase && phase.status !== "baselining") {
@@ -148,11 +156,12 @@ function createScheduler(repo, processor, settings, record) {
           await processor.process(replay.event, { partition: replay.kafka_partition, offset: replay.kafka_offset },
             { queued: true, catchup: phase.status === "catching_up", baselineStarted: phase.baseline_started_at, maxAttempts: settings.attempts,
               attempts: Number(replay.attempt_count) });
+          return 0;
         } catch (error) {
+          // Back off the replay only; scheduled jobs below must still run.
           record("replay_retry", replay);
-          return Math.min(retryDelay(settings, error, error.attempts || 1), settings.retryCapMs);
+          replayAfter = Date.now() + Math.min(retryDelay(settings, error, error.attempts || 1), settings.retryCapMs);
         }
-        return 0;
       }
     }
     const job = await repo.claim(settings.leaseMs);
@@ -169,6 +178,8 @@ function createScheduler(repo, processor, settings, record) {
           { next: due(job, settings.scanMs), success: true, release: true });
       }
     } catch (error) {
+      console.warn("Changelog sync failed", { shop: job.shop_domain, job: job.sync_kind, code: error.code || error.name,
+        attempt: (progress.failures || 0) + 1, message: error.message });
       record("reconcile_failure", job);
       if (job.sync_kind === "theme_manifest") record("theme_scan_failure", job);
       const failures = Math.min((progress.failures || 0) + 1, 16);
