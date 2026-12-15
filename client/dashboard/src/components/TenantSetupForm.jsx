@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import {
+  Autocomplete,
   Card,
   CardContent,
   Typography,
@@ -8,15 +9,17 @@ import {
   Button,
   Box,
   Grid,
+  MenuItem,
   Alert,
   CircularProgress,
   Snackbar,
 } from "@mui/material";
-import { useTheme, alpha } from "@mui/material/styles";
+import { useTheme } from "@mui/material/styles";
 import { onboardTenant } from "../lib/api";
+import { currencyOptions } from "./tenantCurrencies";
 
 
-export default function TenantSetupForm({ onOnboard }) {
+export default function TenantSetupForm() {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
   
@@ -29,7 +32,14 @@ export default function TenantSetupForm({ onOnboard }) {
     authCode: "",
     shopifyUrl: "",
     websiteUrl: "",
+    currency: "",
+    cron: "",
+    rtoAssumptionPeriod: "30",
+    intentShop: "",
+    intentDatabase: "",
   });
+  const [rtoTags, setRtoTags] = useState([]);
+  const [rtoTagInput, setRtoTagInput] = useState("");
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -44,6 +54,27 @@ export default function TenantSetupForm({ onOnboard }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const tags = [...new Set([...rtoTags, rtoTagInput].map((tag) => tag.trim()).filter(Boolean))];
+    const intentShop = form.intentShop.trim();
+    const intentDatabase = form.intentDatabase.trim();
+    const assumptionPeriod = Number(form.rtoAssumptionPeriod);
+    let validationError;
+    if (!form.currency || !form.cron) {
+      validationError = "Select a store currency and an orders pipeline schedule.";
+    } else if (tags.some((tag) => !/^#[^\s#]+$/.test(tag))) {
+      validationError = "Enter RTO tags as hashtags, for example #RTO.";
+    } else if (Boolean(intentShop) !== Boolean(intentDatabase)) {
+      validationError = "Enter both the intent shop and its database.";
+    } else if (intentShop.startsWith("$") || intentShop.includes(".") ||
+      ["__proto__", "constructor", "prototype"].includes(intentShop)) {
+      validationError = "Use an intent shop name without dots, a leading dollar sign, or reserved names.";
+    } else if (!Number.isSafeInteger(assumptionPeriod) || assumptionPeriod < 1) {
+      validationError = "Enter a positive whole number of days for the RTO assumption period.";
+    }
+    if (validationError) {
+      setStatus({ type: "error", message: validationError });
+      return;
+    }
     setLoading(true);
     setStatus({ type: "", message: "" });
 
@@ -57,6 +88,11 @@ export default function TenantSetupForm({ onOnboard }) {
       code: form.authCode,
       brand_url: form.shopifyUrl,
       website_url: form.websiteUrl,
+      currency: form.currency,
+      cron: form.cron,
+      rto_tags: tags,
+      intent_db_mapping: intentShop ? { [intentShop]: intentDatabase } : {},
+      rto_assumption_period: assumptionPeriod,
     };
 
     try {
@@ -68,9 +104,8 @@ export default function TenantSetupForm({ onOnboard }) {
         });
       } else {
         setStatus({ type: "success", message: "Onboarding initiated successfully!" });
-        onOnboard?.(form);
       }
-    } catch (err) {
+    } catch {
       setStatus({ type: "error", message: "An unexpected error occurred." });
     } finally {
       setLoading(false);
@@ -147,7 +182,7 @@ export default function TenantSetupForm({ onOnboard }) {
               { label: "Tenant ID", name: "tenantId", type: "number" },
               { label: "Tenant Name", name: "tenantName" },
               { label: "Client ID", name: "clientId" },
-              { label: "Client Secret", name: "clientSecret" },
+              { label: "Client Secret", name: "clientSecret", type: "password" },
               { label: "Shop Name", name: "shopName" },
               { label: "Auth Code", name: "authCode" },
               { label: "Shopify URL", name: "shopifyUrl" },
@@ -170,6 +205,52 @@ export default function TenantSetupForm({ onOnboard }) {
 
               </Grid>
             ))}
+            <Grid item xs={12} md={6}>
+              <Autocomplete
+                options={currencyOptions}
+                value={currencyOptions.find(({ code }) => code === form.currency) ?? null}
+                onChange={(_, option) => setForm((prev) => ({ ...prev, currency: option?.code ?? "" }))}
+                renderInput={(params) => (
+                  <TextField {...params} label="Store Currency" required size="small" sx={textFieldStyle} />
+                )}
+              />
+            </Grid>
+            <Grid item xs={12} md={6}>
+              <TextField select fullWidth required size="small" label="Orders Pipeline Schedule"
+                name="cron" value={form.cron} onChange={handleChange} sx={textFieldStyle}>
+                <MenuItem value="0,30">At :00 and :30 every hour</MenuItem>
+                <MenuItem value="15,45">At :15 and :45 every hour</MenuItem>
+              </TextField>
+            </Grid>
+            <Grid item xs={12} md={6}>
+              <Autocomplete
+                multiple freeSolo options={[]}
+                value={rtoTags} onChange={(_, tags) => setRtoTags(tags)}
+                inputValue={rtoTagInput} onInputChange={(_, value) => setRtoTagInput(value)}
+                renderInput={(params) => (
+                  <TextField {...params} label="RTO Tags" helperText="Type a hashtag and press Enter."
+                    size="small" sx={textFieldStyle} />
+                )}
+              />
+            </Grid>
+            <Grid item xs={12} md={6}>
+              <TextField fullWidth required size="small" label="RTO Assumption Period (Days)"
+                name="rtoAssumptionPeriod" type="number" inputProps={{ min: 1, step: 1 }}
+                value={form.rtoAssumptionPeriod} onChange={handleChange} sx={textFieldStyle} />
+            </Grid>
+            <Grid item xs={12}>
+              <Stack spacing={1.5}>
+                <Typography variant="subtitle2">Intent Database Mapping</Typography>
+                <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+                  <TextField fullWidth size="small" label="Intent Shop" name="intentShop"
+                    value={form.intentShop} required={Boolean(form.intentDatabase.trim())}
+                    placeholder="ajmal_shop" onChange={handleChange} sx={textFieldStyle} />
+                  <TextField fullWidth size="small" label="Database" name="intentDatabase"
+                    value={form.intentDatabase} required={Boolean(form.intentShop.trim())}
+                    placeholder="AJMAL" onChange={handleChange} sx={textFieldStyle} />
+                </Stack>
+              </Stack>
+            </Grid>
             <Grid item xs={12}>
               {status.message && (
                 <Alert

@@ -44,6 +44,24 @@ function decryptText(encrypted, key) {
   }
 }
 
+// Onboarding sends the existing Base64 IV + ciphertext format from deployment-service.
+function isEncryptedAppCredential(value) {
+  if (!value || !process.env.PASSWORD_AES_KEY) return false;
+  const bytes = Buffer.from(value, "base64");
+  if (bytes.length < 32 || bytes.length % 16 || bytes.toString("base64") !== value) {
+    return false;
+  }
+  try {
+    const key = crypto.createHash("sha256").update(process.env.PASSWORD_AES_KEY).digest();
+    const decipher = crypto.createDecipheriv(ALGO, key, bytes.subarray(0, 16));
+    decipher.update(bytes.subarray(16));
+    decipher.final();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const pipelineCredsSchema = new mongoose.Schema(
   {
     brand_id: {
@@ -109,6 +127,17 @@ const pipelineCredsSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    currency: { type: String, match: /^[A-Z]{3}$/ },
+    cron: { type: String, enum: ["0,30", "15,45"] },
+    rto_tags: { type: [{ type: String, match: /^#[^\s#]+$/ }], default: undefined },
+    intent_db_mapping: { type: Map, of: String },
+    rto_assumption_period: {
+      type: Number,
+      min: 1,
+      validate: Number.isSafeInteger,
+    },
+    client_id: { type: String, select: false, validate: isEncryptedAppCredential },
+    client_secret: { type: String, select: false, validate: isEncryptedAppCredential },
     is_active: {
       type: Boolean,
       default: false,
@@ -116,6 +145,13 @@ const pipelineCredsSchema = new mongoose.Schema(
   },
   {
     timestamps: { createdAt: "created_at", updatedAt: "updated_at" },
+    toObject: {
+      flattenMaps: true,
+      transform(_doc, result) {
+        delete result.client_id;
+        delete result.client_secret;
+      },
+    },
   },
 );
 

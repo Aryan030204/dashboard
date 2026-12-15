@@ -39,6 +39,13 @@ router.post("/credentials/create", async (req, res) => {
     shop_name,
     speed_key = "",
     store_timezone,
+    currency,
+    cron,
+    rto_tags,
+    intent_db_mapping,
+    rto_assumption_period,
+    client_id,
+    client_secret,
   } = req.body;
 
   // Basic validation
@@ -78,13 +85,23 @@ router.post("/credentials/create", async (req, res) => {
       shop_name,
       speed_key,
       store_timezone,
+      currency,
+      cron,
+      rto_tags,
+      intent_db_mapping,
+      rto_assumption_period,
+      client_id,
+      client_secret,
     });
     return res.status(201).json(created);
   } catch (err) {
     if (err.code === 11000) {
       return res.status(409).json({ error: "duplicate_brand_id_or_database" });
     }
-    console.error("[PipelineRoutes] Error creating pipeline creds:", err);
+    if (err.name === "ValidationError") {
+      return res.status(400).json({ error: "invalid_pipeline_credentials" });
+    }
+    console.error("[PipelineRoutes] Error creating pipeline creds:", err.name);
     return res.status(500).json({ error: "internal_error" });
   }
 });
@@ -177,7 +194,10 @@ router.put("/credentials/:id", async (req, res) => {
     if (err.code === 11000) {
       return res.status(409).json({ error: "duplicate_brand_id_or_database" });
     }
-    console.error("[PipelineRoutes] Error updating pipeline creds:", err);
+    if (err.name === "ValidationError") {
+      return res.status(400).json({ error: "invalid_pipeline_credentials" });
+    }
+    console.error("[PipelineRoutes] Error updating pipeline creds:", err.name);
     return res.status(500).json({ error: "internal_error" });
   }
 });

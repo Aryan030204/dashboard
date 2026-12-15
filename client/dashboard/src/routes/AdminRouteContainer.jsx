@@ -93,7 +93,7 @@ export default function AdminRouteContainer({
       >
         <Suspense fallback={<SectionFallback count={1} />}>
           <Stack spacing={2}>
-            <TenantSetupForm onOnboard={(data) => console.log("Onboard:", data)} />
+            <TenantSetupForm />
             <LogsPanel />
           </Stack>
         </Suspense>
