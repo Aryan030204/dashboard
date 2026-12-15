@@ -475,7 +475,7 @@ describe("productConversionService", () => {
     const PAGE_TABLE = "mv_page_sessions_by_path_daily";
     const HOMEPAGE_TABLE = "mv_homepage_sessions_daily";
     const PATH_KEY =
-      "(CASE WHEN TRIM(TRAILING '/' FROM s.landing_page_path) = '' THEN '/' ELSE LOWER(TRIM(TRAILING '/' FROM s.landing_page_path)) END)";
+      "(CASE WHEN s.landing_page_path = '/' THEN '/' ELSE NULLIF(LOWER(TRIM(TRAILING '/' FROM s.landing_page_path)), '') END)";
     const RANGE = ["2026-04-01", "2026-04-07"];
     const PREV = ["2026-03-01", "2026-03-07"];
 
@@ -564,7 +564,7 @@ describe("productConversionService", () => {
       const sql = calls[0].sql;
       expect(calls).toHaveLength(1);
       expect(sql).toContain("previous_landing_cvr AS (");
-      expect(sql).toContain("LEFT JOIN previous_landing_cvr pcc ON s.product_id IS NULL");
+      expect(sql).toContain(`LEFT JOIN previous_landing_cvr pcc ON s.product_id IS NULL AND pcc.landing_path = ${PATH_KEY}`);
       expect(sql).toContain("COALESCE(po.orders, pcc.orders, 0) AS prev_orders");
       expect(calls[0].replacements).toEqual([
         ...RANGE, ...RANGE, ...RANGE, // orders_60d, ci_60d, sessions_60d

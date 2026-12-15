@@ -87,9 +87,9 @@ const LANDING_CVR_SOURCES = [
   { key: "page", table: "mv_page_sessions_by_path_daily", pathExpr: "page_path" },
   { key: "homepage", table: "mv_homepage_sessions_daily", pathExpr: "'/'" },
 ];
-// Same key the aggregates store: lowercase, no trailing slash, "/" for the homepage.
+// Only the recorded root path can match the homepage aggregate.
 const LANDING_PATH_KEY =
-  "(CASE WHEN TRIM(TRAILING '/' FROM s.landing_page_path) = '' THEN '/' ELSE LOWER(TRIM(TRAILING '/' FROM s.landing_page_path)) END)";
+  "(CASE WHEN s.landing_page_path = '/' THEN '/' ELSE NULLIF(LOWER(TRIM(TRAILING '/' FROM s.landing_page_path)), '') END)";
 
 // The aggregate whose table is missing (not created yet for this brand), or null.
 function missingLandingSource(err, sources) {

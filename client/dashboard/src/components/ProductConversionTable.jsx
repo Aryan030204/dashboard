@@ -1392,8 +1392,9 @@ function DetailedFilterPanel({
 // Rendered only when the page's existing `isMobile` check is true; desktop keeps the table untouched.
 // A landing page as a link to that page on the brand's store, opened in a new tab; plain text when the store is unknown.
 function PageLink({ path, storeUrl }) {
+  const label = path?.trim();
+  if (!label || label === "-" || label === "—") return "Unknown landing page";
   const href = storePageUrl(storeUrl, path);
-  if (!path) return "—";
   if (!href) return path;
   return (
     <Link
