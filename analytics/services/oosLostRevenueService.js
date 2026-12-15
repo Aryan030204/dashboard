@@ -7,7 +7,7 @@ const { localToUtcMs, parseDbUtc, toDbUtc } = require("../shared/utils/zonedTime
 // Source: `oos_lost_revenue_estimates` in the brand database, written by the inventory ingestion pipeline
 // (oos_lost_revenue.py): one row per stock-out, with the estimate for its whole length. All DATETIMEs are UTC.
 // A stock-out that reaches outside the range counts only the share of its estimate that falls inside it.
-// Stock-outs the pipeline could not estimate (e.g. shorter than 24 hours) add no money and are counted apart.
+// Stock-outs the pipeline could not estimate (e.g. no sales in the 7 days before) add no money and are counted apart.
 
 const CALC_VERSION = "v1";
 const ESTIMATED = new Set(["OK", "LOW_CONFIDENCE"]);

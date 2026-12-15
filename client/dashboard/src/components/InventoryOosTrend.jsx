@@ -88,7 +88,7 @@ function Stat({ label, value, hint, title, basis = 130 }) {
 }
 
 const LOST_REVENUE_TITLE =
-  "Estimate of sales missed while out of stock in this range, based on the sales rate just before each stock-out. Includes GST. Not estimated: stock-outs shorter than 24 hours, and variants with no sales just before they ran out. Same figures as the inventory table's Lost revenue column.";
+  "Estimate of sales missed while out of stock (under 50 units) in this range: units sold per day in the 7 days before the stock-out × the variant's price × days out of stock. Includes GST. Not estimated: variants with no sales in those 7 days. Units that kept selling during the stock-out are not subtracted. Same figures as the inventory table's Lost revenue column.";
 
 // The lost revenue card: { value, hint }. null amount with estimates missing = "No estimate"; no stock-outs = ₹0.
 function lostRevenueStat(summary, scope) {
@@ -492,7 +492,7 @@ function InventoryOosTrend({ brandKey, range, onRangeChange, selectedProduct = n
               Out-of-stock
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              When variants went out of stock and when they came back{timezone ? ` (${timezone})` : ""}.
+              When variants went out of stock (under 50 units) and when they came back{timezone ? ` (${timezone})` : ""}.
             </Typography>
           </Box>
           <Box
