@@ -2,24 +2,20 @@ const express = require("express");
 const router = express.Router();
 const pipelineService = require("../services/pipeline.service");
 
-// Bypass authentication if x-pipeline-key matches
-const bypassAuth = (req, res, next) => {
+// These routes return and change brand credentials, and the API gateway forwards /tenant/pipeline/
+// without a user login, so the pipeline key is mandatory.
+const requirePipelineKey = (req, res, next) => {
   const pipelineKey = req.headers["x-pipeline-key"];
   const expectedKey = process.env.X_PIPELINE_KEY;
 
-  if (pipelineKey && pipelineKey === expectedKey) {
-    req.isBypassed = true;
+  if (expectedKey && pipelineKey === expectedKey) {
     return next();
   }
 
-  if (pipelineKey && pipelineKey !== expectedKey) {
-    return res.status(401).json({ error: "unauthorized_pipeline_key" });
-  }
-
-  next();
+  return res.status(401).json({ error: "unauthorized_pipeline_key" });
 };
 
-router.use(bypassAuth);
+router.use(requirePipelineKey);
 
 // POST /pipeline/credentials/create
 router.post("/credentials/create", async (req, res) => {
@@ -31,6 +27,9 @@ router.post("/credentials/create", async (req, res) => {
     db_password,
     db_user,
     access_token,
+    refresh_token,
+    access_token_expires_at,
+    refresh_token_expires_at,
     api_version,
     app_id_mapping,
     brand_tag,
@@ -77,6 +76,9 @@ router.post("/credentials/create", async (req, res) => {
       db_password,
       db_user,
       access_token,
+      refresh_token,
+      access_token_expires_at,
+      refresh_token_expires_at,
       api_version,
       app_id_mapping,
       brand_tag,

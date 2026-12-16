@@ -87,3 +87,49 @@ test("pipeline credentials supply the shop while the active tenant supplies the 
   assert.equal((await call("/resolve", "lookup")).status, 409);
   assert.equal((await call("/read-scope", "lookup")).status, 409);
 });
+
+test("a rejected expiring token is replaced through deployment-service; permanent tokens are not", async (t) => {
+  const tenantId = "a".repeat(24);
+  const credential = { _id: "b".repeat(24), brand_id: 42, shop_name: "test", access_token: "encrypted" };
+  const fakeQuery = (value) => {
+    const query = { lean: async () => value };
+    for (const method of ["collation", "select", "sort", "limit", "maxTimeMS"]) query[method] = () => query;
+    return query;
+  };
+  const tenants = { find: () => fakeQuery([{ _id: tenantId, brand_num: 42 }]) };
+  const credentials = { find: () => fakeQuery([credential]), decrypt: () => "token-old" };
+  const calls = [];
+  let reply = () => new Response(JSON.stringify({ access_token: "token-new" }), { status: 200 });
+  const app = express();
+  app.use(express.json(), buildShopifyChangelogRouter({
+    tenants, credentials,
+    env: { CHANGELOG_LOOKUP_KEY: "lookup", CHANGELOG_CREDENTIAL_KEY: "worker",
+      SHOPIFY_TOKEN_SERVICE_URL: "http://deployment-service:8001", SHOPIFY_TOKEN_SERVICE_KEY: "service" },
+    fetchImpl: async (url, options) => { calls.push({ url: String(url), options }); return reply(); },
+  }));
+  const server = await new Promise((resolve) => { const instance = app.listen(0, "127.0.0.1", () => resolve(instance)); });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const call = (stale_token) => fetch("http://127.0.0.1:" + server.address().port + "/credentials", {
+    method: "POST", headers: { "content-type": "application/json", "x-changelog-key": "worker" },
+    body: JSON.stringify({ tenant_id: tenantId, shop_domain: "test.myshopify.com", stale_token }),
+  });
+
+  // Permanent token: returned as stored even when reported as rejected.
+  assert.equal((await (await call("token-old")).json()).access_token, "token-old");
+  assert.equal(calls.length, 0);
+
+  credential.access_token_expires_at = new Date();
+  assert.equal((await (await call()).json()).access_token, "token-old");
+  assert.equal(calls.length, 0);
+  assert.equal((await (await call("token-old")).json()).access_token, "token-new");
+  assert.equal(calls[0].url, "http://deployment-service:8001/internal/shopify/token");
+  assert.equal(calls[0].options.headers["x-token-service-key"], "service");
+  assert.deepEqual(JSON.parse(calls[0].options.body), { brand_id: 42, stale_token: "token-old" });
+
+  reply = () => new Response("{}", { status: 409 });
+  assert.equal((await call("token-old")).status, 409);
+  reply = () => new Response("{}", { status: 500 });
+  assert.equal((await call("token-old")).status, 503);
+  reply = () => { throw new Error("network down"); };
+  assert.equal((await call("token-old")).status, 503);
+});

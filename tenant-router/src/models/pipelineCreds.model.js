@@ -93,6 +93,12 @@ const pipelineCredsSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    // Set only for expiring Shopify offline tokens. A stored refresh_token is what marks a
+    // credential as refreshable; legacy permanent tokens have none of these three fields.
+    // refresh_token is never returned by the API.
+    refresh_token: { type: String, select: false },
+    access_token_expires_at: { type: Date },
+    refresh_token_expires_at: { type: Date },
     api_version: {
       type: String,
       required: true,
@@ -150,6 +156,7 @@ const pipelineCredsSchema = new mongoose.Schema(
       transform(_doc, result) {
         delete result.client_id;
         delete result.client_secret;
+        delete result.refresh_token;
       },
     },
   },
@@ -173,6 +180,15 @@ pipelineCredsSchema.pre("save", async function () {
     !this.access_token.toString().includes(":")
   ) {
     this.access_token = encryptText(this.access_token);
+  }
+
+  // Encrypt refresh_token
+  if (
+    this.isModified("refresh_token") &&
+    this.refresh_token &&
+    !this.refresh_token.toString().includes(":")
+  ) {
+    this.refresh_token = encryptText(this.refresh_token);
   }
 
   // Encrypt speed_key

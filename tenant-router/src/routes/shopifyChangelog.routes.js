@@ -19,7 +19,9 @@ function storedShop(value) {
   return name && (name.includes(".") ? name : name + ".myshopify.com");
 }
 
-function buildShopifyChangelogRouter({ tenants = Tenant, credentials = PipelineCreds, env = process.env } = {}) {
+function buildShopifyChangelogRouter({
+  tenants = Tenant, credentials = PipelineCreds, env = process.env, fetchImpl = fetch,
+} = {}) {
   const router = express.Router();
   // The credential key releases decrypted Shopify tokens, so it must not be the key read-only services hold.
   const credentialKey = env.CHANGELOG_CREDENTIAL_KEY === env.CHANGELOG_LOOKUP_KEY ? undefined : env.CHANGELOG_CREDENTIAL_KEY;
@@ -33,6 +35,25 @@ function buildShopifyChangelogRouter({ tenants = Tenant, credentials = PipelineC
 
   function activeTenantsForBrand(brandNum) {
     return tenants.find({ ...activeTenant, brand_num: brandNum }).select("_id").limit(2).maxTimeMS(700).lean();
+  }
+
+  // deployment-service is the only place expiring tokens are refreshed.
+  async function currentToken(brandId, staleToken) {
+    if (!env.SHOPIFY_TOKEN_SERVICE_URL || !env.SHOPIFY_TOKEN_SERVICE_KEY) return { status: 503 };
+    const response = await fetchImpl(new URL("/internal/shopify/token", env.SHOPIFY_TOKEN_SERVICE_URL), {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-token-service-key": env.SHOPIFY_TOKEN_SERVICE_KEY },
+      body: JSON.stringify({ brand_id: brandId, stale_token: staleToken }),
+      signal: AbortSignal.timeout(25000),
+      redirect: "error",
+    });
+    if (!response.ok) {
+      console.error("[ShopifyChangelog] token service returned " + response.status + " for brand " + brandId);
+      // 409: the merchant has to reauthorize. Anything else may succeed later.
+      return { status: response.status === 409 ? 409 : 503 };
+    }
+    const { access_token: token } = await response.json();
+    return token ? { status: 200, token } : { status: 503 };
   }
 
   router.post("/read-scope", async (req, res) => {
@@ -95,13 +116,13 @@ function buildShopifyChangelogRouter({ tenants = Tenant, credentials = PipelineC
     return async (req, res) => {
       const expected = includeToken ? credentialKey : env.CHANGELOG_LOOKUP_KEY;
       if (!equalKey(req.get("x-changelog-key"), expected)) return res.status(401).end();
-      const { shop_domain: shop, tenant_id: tenantId } = req.body || {};
+      const { shop_domain: shop, tenant_id: tenantId, stale_token: staleToken } = req.body || {};
       if (typeof shop !== "string" || !canonicalShopPattern.test(shop) ||
           (includeToken && (typeof tenantId !== "string" || !tenantIdPattern.test(tenantId)))) {
         return res.status(400).end();
       }
       try {
-        const matches = await activeShopCredentials(shop, includeToken ? "brand_id access_token" : "brand_id");
+        const matches = await activeShopCredentials(shop, includeToken ? "brand_id access_token access_token_expires_at" : "brand_id");
         if (!matches.length) return res.status(404).end();
         if (matches.length !== 1) return res.status(409).end();
         const [credential] = matches;
@@ -113,8 +134,14 @@ function buildShopifyChangelogRouter({ tenants = Tenant, credentials = PipelineC
         if (!includeToken) return res.json({ tenant_id: String(tenant._id) });
         if (String(tenant._id) !== tenantId) return res.status(404).end();
         if (!credential.access_token) return res.status(404).end();
-        const token = credentials.decrypt(credential.access_token);
+        let token = credentials.decrypt(credential.access_token);
         if (!token || token.includes(":")) return res.status(503).end();
+        // Only expiring credentials have an expiry; permanent tokens are returned as stored.
+        if (typeof staleToken === "string" && staleToken && credential.access_token_expires_at) {
+          const current = await currentToken(credential.brand_id, staleToken);
+          if (current.status !== 200) return res.status(current.status).end();
+          token = current.token;
+        }
         return res.set("Cache-Control", "no-store").json({ shop_domain: shop, access_token: token });
       } catch {
         return res.status(503).end();

@@ -7,6 +7,9 @@ class ShopifyError extends Error {
   }
 }
 
+// A token refresh can take longer than a normal Shopify call.
+const TOKEN_REFRESH_TIMEOUT_MS = 30000;
+
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function createShopifyClient(settings, { fetchImpl = fetch, record = () => {} } = {}) {
@@ -14,13 +17,14 @@ function createShopifyClient(settings, { fetchImpl = fetch, record = () => {} } 
   const throttle = new Map();
   const credentials = new Map();
 
-  async function tokenFor(shop, signal, fresh = false) {
+  async function tokenFor(shop, signal, fresh = false, staleToken = undefined) {
     const key = shop.tenant_id + "|" + shop.shop_domain;
     const cached = credentials.get(key);
     if (!fresh && cached?.until > Date.now()) return cached.token;
     const response = await fetchImpl(new URL("/internal/shopify-changelog/credentials", settings.tenantUrl), {
       method: "POST", headers: { "content-type": "application/json", "x-changelog-key": settings.credentialKey },
-      body: JSON.stringify({ tenant_id: shop.tenant_id, shop_domain: shop.shop_domain }), signal, redirect: "error",
+      // stale_token tells the router Shopify rejected it, so an expiring token gets refreshed.
+      body: JSON.stringify({ tenant_id: shop.tenant_id, shop_domain: shop.shop_domain, stale_token: staleToken }), signal, redirect: "error",
     });
     if (!response.ok) throw new ShopifyError("credential_lookup", response.status >= 500);
     const data = await response.json();
@@ -39,15 +43,21 @@ function createShopifyClient(settings, { fetchImpl = fetch, record = () => {} } 
     try {
       const previous = throttle.get(key);
       if (previous?.until > Date.now()) throw new ShopifyError("throttled", true, previous.until - Date.now());
+      let staleToken;
       for (let attempt = 0; attempt < 2; attempt++) {
+        const token = staleToken
+          ? await tokenFor(shop, AbortSignal.timeout(TOKEN_REFRESH_TIMEOUT_MS), true, staleToken)
+          : await tokenFor(shop, AbortSignal.timeout(settings.timeoutMs));
+        // A permanent token comes back unchanged: resending it cannot work.
+        if (token === staleToken) throw new ShopifyError("shopify_http_401");
         const signal = AbortSignal.timeout(settings.timeoutMs);
-        const token = await tokenFor(shop, signal);
         const response = await fetchImpl("https://" + shop.shop_domain + "/admin/api/" + settings.version + "/graphql.json", {
           method: "POST", headers: { "content-type": "application/json", "x-shopify-access-token": token },
           redirect: "error", signal, body: JSON.stringify({ query, variables, operationName: operation }),
         });
         if (response.status === 401 && attempt === 0) {
           credentials.delete(key);
+          staleToken = token;
           continue;
         }
         const retryAfter = response.headers.get("retry-after");
